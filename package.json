@@ -1,0 +1,21 @@
+{
+  "name": "@shelamkoff/audio",
+  "version": "0.1.0-alpha.0",
+  "description": "Framework-independent browser audio player and playlists",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./types/index.d.ts", "import": "./src/index.js" }
+  },
+  "files": ["src", "types", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:types": "tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir types",
+    "prepack": "npm run build:types"
+  },
+  "devDependencies": { "typescript": "~5.9.3" },
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "repository": { "type": "git", "url": "git+https://github.com/Shelamkoff/audio.git" }
+}
