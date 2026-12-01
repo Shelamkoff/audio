@@ -1,8 +1,12 @@
+import { normalizeWaveform } from './waveform.js';
+
 /**
- * @typedef {{id:string, src:string, title?:string|undefined, artist?:string|undefined, album?:string|undefined, artwork?:string|undefined}} TrackInput
+ * @typedef {{id:string, src:string, title?:string|undefined, artist?:string|undefined, album?:string|undefined, artwork?:string|undefined, waveform?:readonly number[]|undefined}} TrackInput
  * @typedef {Readonly<TrackInput>} Track
  */
 
+/** @type {WeakSet<Track>} */
+const canonicalTracks = new WeakSet();
 const validationBase = 'https://audio.invalid/';
 const controls = /[\u0000-\u001f\u007f]/u;
 
@@ -53,6 +57,7 @@ export function createTrack(input) {
       !Object.hasOwn(input, 'id') || !Object.hasOwn(input, 'src')) {
     throw new TypeError('Expected a track record with own id and src properties');
   }
+  if (canonicalTracks.has(input)) return input;
   const { id, src } = input;
   validateId(id);
   resolveMediaUrl(src);
@@ -70,7 +75,13 @@ export function createTrack(input) {
       track[key] = value;
     }
   }
-  return Object.freeze(track);
+  if (Object.hasOwn(input, 'waveform')) {
+    const values = input.waveform;
+    if (values !== undefined) track.waveform = normalizeWaveform(values);
+  }
+  const result = Object.freeze(track);
+  canonicalTracks.add(result);
+  return result;
 }
 
 /** Immutable canonical ordering of unique track occurrences. */

@@ -8,3 +8,4 @@ export { Playlist, createTrack } from './playlist.js';
 /** @typedef {import('./player.js').PlaybackStatus} PlaybackStatus */
 /** @typedef {import('./player.js').RepeatMode} RepeatMode */
 export { createAudioPlayer } from './player.js';
+export { createWaveformPeaks } from './waveform.js';
