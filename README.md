@@ -39,6 +39,14 @@ Snapshots are immutable. Read the initial state through `player.state`; `subscri
 
 Import the stylesheet only if using the DOM view. Override CSS variables on `.audio-player` after the default stylesheet, e.g. `--audio-bg`, `--audio-surface`, `--audio-text`, `--audio-muted`, `--audio-border`, `--audio-accent`, `--audio-on-accent`, `--audio-radius`, `--audio-gap`. The default theme follows the system light/dark preference.
 
+## Online demo
+
+[Open the GitHub Pages demo](https://shelamkoff.github.io/audio/) (after Pages is enabled and deployed).
+
+The site contains both player layouts, generated test tones, and local-file playlists. The Pages workflow runs on pushes to `master` and can also be started manually. It tests the library and publishes only the static demo and browser source assets, with no npm install or build dependencies.
+
+For the initial setup, open the repository's **Settings → Pages** and select **GitHub Actions** as the publishing source. Then run the **Deploy audio demo to GitHub Pages** workflow from the Actions tab. The build is also available locally with `npm run build:pages`; serve the generated `_site/` directory with a static HTTP server.
+
 ## Development
 
 Node.js ^20.19.0 or >=22.12.0.

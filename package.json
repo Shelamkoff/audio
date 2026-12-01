@@ -28,7 +28,8 @@
     "test": "node --test",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:types": "tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir types",
-    "prepack": "npm run build:types"
+    "prepack": "npm run build:types",
+    "build:pages": "node scripts/build-pages.mjs"
   },
   "devDependencies": {
     "typescript": "~5.9.3"
