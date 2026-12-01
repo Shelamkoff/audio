@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import wave
 from playwright.sync_api import sync_playwright
+from launch import launch_browser
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
@@ -20,8 +21,7 @@ with wave.open(fixture, 'wb') as audio:
 encoded = fixture.getvalue()
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True,
-        args=['--autoplay-policy=user-gesture-required'])
+    browser = launch_browser(playwright)
     page = browser.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))

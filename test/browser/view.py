@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import wave
 from playwright.sync_api import sync_playwright
+from launch import launch_browser
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
@@ -18,8 +19,7 @@ with wave.open(fixture, 'wb') as audio:
     audio.writeframes(bytes(8000 * 2 * 10))
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True,
-        args=['--autoplay-policy=user-gesture-required'])
+    browser = launch_browser(playwright)
     page = browser.new_page(viewport={'width': 360, 'height': 850})
     page_errors = []
     page.on('pageerror', lambda error: page_errors.append(str(error)))
@@ -40,7 +40,7 @@ with sync_playwright() as playwright:
         {id:'b',src,title:'Second track'}
       ])});
       window.v1 = mountAudioPlayer(document.querySelector('#first'), player, {layout:'playlist'});
-      window.v2 = mountAudioPlayer(document.querySelector('#second'), player, {layout:'compact'});
+      window.v2 = mountAudioPlayer(document.querySelector('#second'), player, {layout:'compact',labels:{errorUnsupported:'Audio format unavailable',errorDecode:'Audio format unavailable'}});
     }''', {'files':files, 'wav':base64.b64encode(fixture.getvalue()).decode()})
     first = page.locator('#first')
     second = page.locator('#second')
@@ -71,10 +71,22 @@ with sync_playwright() as playwright:
     assert page.evaluate('player.state.playbackRate===1.5')
     first.get_by_role('button', name='Mute', exact=True).click()
     assert page.evaluate('player.state.muted')
+    assert first.get_by_role('button', name='Mute', exact=True).get_attribute('aria-pressed') == 'true'
     first.get_by_role('slider', name='Seek').fill('2')
     assert abs(page.evaluate('player.state.currentTime') - 2) < .3
-    page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({id:'b',src,title:'Renamed'}))")
+    first.get_by_role('slider', name='Seek').focus()
+    page.keyboard.press('ArrowRight')
+    assert abs(page.evaluate('player.state.currentTime') - 7) < .3
+    page.keyboard.press('Home')
+    assert page.evaluate('player.state.currentTime') < .3
+    page.evaluate("window.focusedRow=document.querySelector('#first [data-track-id=b]');focusedRow.focus()")
+    page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({id:'b',src,title:'Renamed',waveform:[.3,.5]}))")
+    assert page.evaluate("focusedRow===document.querySelector('#first [data-track-id=b]') && document.activeElement===focusedRow")
+    page.evaluate("player.setPlaylist(player.state.playlist.withMovedTrack('b',0))")
+    assert page.evaluate("focusedRow===document.querySelector('#first .audio-player__track') && document.activeElement===focusedRow")
     assert first.get_by_text('Renamed', exact=True).count() == 2
+    page.evaluate("player.setPlaylist(player.state.playlist.withoutTrack('b'))")
+    assert page.evaluate("document.activeElement===document.querySelector('#first [data-track-id=a]')")
     page.set_viewport_size({'width': 1000, 'height': 850})
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.evaluate('v1.destroy();v1.destroy()')
@@ -82,7 +94,11 @@ with sync_playwright() as playwright:
     assert first.locator('#keep').count() == 1
     assert page.evaluate("player.state.status!=='destroyed'")
     assert second.get_by_role('button', name='Play', exact=True).is_enabled()
-    page.evaluate('player.destroy()')
+    page.evaluate("window.invalidSrc=URL.createObjectURL(new Blob(['not audio'],{type:'audio/wav'}));player.setPlaylist(player.state.playlist.withUpdatedTrack({id:'a',src:invalidSrc}))")
+    second.get_by_role('button',name='Play',exact=True).click()
+    page.wait_for_function("player.state.status==='error'")
+    assert second.get_by_role('status').inner_text()=='Audio format unavailable'
+    page.evaluate('player.destroy();URL.revokeObjectURL(invalidSrc)')
     assert second.get_by_role('button', name='Play', exact=True).is_disabled()
     page.evaluate('v2.destroy();URL.revokeObjectURL(src)')
     assert second.locator('.audio-player').count() == 0

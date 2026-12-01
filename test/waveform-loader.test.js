@@ -81,3 +81,15 @@ test('loader validates limits and aborted signals before accessing browser decod
   await assert.rejects(loadAudioWaveform(new Blob(['xx']),{maxBytes:1}),RangeError);
   await assert.rejects(loadAudioWaveform(new Blob(['x'])),{name:'NotSupportedError'});
 });
+
+test('aborting during native decode rejects promptly and consumes a later decoder rejection', async () => {
+  const previous=globalThis.OfflineAudioContext; const started=defer(), decoding=defer();
+  globalThis.OfflineAudioContext=class { decodeAudioData(){started.resolve();return decoding.promise;} };
+  try {
+    const controller=new AbortController();
+    const pending=loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal});
+    await started.promise;controller.abort();
+    await assert.rejects(pending,{name:'AbortError'});
+    decoding.reject(Error('native decode finished after abort'));await tick();
+  } finally { if(previous===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previous; }
+});

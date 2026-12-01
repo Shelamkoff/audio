@@ -25,7 +25,7 @@
   font-family: var(--audio-font-family, inherit);
   font-size: var(--audio-font-size, .875rem);
   line-height: var(--audio-line-height, 1.45);
-  color-scheme: var(--_audio-scheme);
+  color-scheme: var(--audio-color-scheme, var(--_audio-scheme));
   container: audio-player / inline-size;
 }
 .audio-player[data-theme="dark"] {

@@ -4,13 +4,13 @@ import { createTimelineGraphic, setControlIcon } from './view-graphics.js';
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./player.js').PlayerState} PlayerState */
 /** @typedef {import('./player.js').RepeatMode} RepeatMode */
-/** @typedef {{play:string,pause:string,previous:string,next:string,seek:string,buffered:string,volume:string,mute:string,unmute:string,rate:string,repeat:string,repeatOff:string,repeatAll:string,repeatOne:string,shuffle:string,playlist:string,empty:string,untitled:string,live:string,loading:string,buffering:string,error:string,region:string,more:string}} PlayerLabels */
+/** @typedef {{play:string,pause:string,previous:string,next:string,seek:string,buffered:string,volume:string,mute:string,unmute:string,rate:string,repeat:string,repeatOff:string,repeatAll:string,repeatOne:string,shuffle:string,playlist:string,empty:string,untitled:string,live:string,loading:string,buffering:string,error:string,region:string,more:string,errorAborted:string,errorNetwork:string,errorDecode:string,errorUnsupported:string,errorNotAllowed:string,errorUnknown:string}} PlayerLabels */
 /** @typedef {'auto'|'light'|'dark'} PlayerTheme */
 /** @typedef {{layout?:'compact'|'standard'|'playlist',timeline?:'waveform'|'progress',theme?:PlayerTheme,labels?:Partial<PlayerLabels>,showArtwork?:boolean}} ViewOptions */
 /** @typedef {{destroy():void,setTheme(theme:PlayerTheme):void}} AudioPlayerView */
 
 /** @type {Readonly<PlayerLabels>} */
-const defaults = Object.freeze({play:'Play',pause:'Pause',previous:'Previous track',next:'Next track',seek:'Seek',buffered:'Buffered',volume:'Volume',mute:'Mute',unmute:'Unmute',rate:'Playback speed',repeat:'Repeat',repeatOff:'Off',repeatAll:'All',repeatOne:'One',shuffle:'Shuffle',playlist:'Playlist',empty:'No audio tracks',untitled:'Untitled track',live:'Live',loading:'Loading audio…',buffering:'Buffering…',error:'Unable to complete audio action',region:'Audio player',more:'More controls'});
+const defaults = Object.freeze({play:'Play',pause:'Pause',previous:'Previous track',next:'Next track',seek:'Seek',buffered:'Buffered',volume:'Volume',mute:'Mute',unmute:'Unmute',rate:'Playback speed',repeat:'Repeat',repeatOff:'Off',repeatAll:'All',repeatOne:'One',shuffle:'Shuffle',playlist:'Playlist',empty:'No audio tracks',untitled:'Untitled track',live:'Live',loading:'Loading audio…',buffering:'Buffering…',error:'Unable to complete audio action',region:'Audio player',more:'More controls',errorAborted:'Audio loading was aborted',errorNetwork:'Audio network error',errorDecode:'Audio decoding failed',errorUnsupported:'Audio source is unsupported',errorNotAllowed:'Playback requires permission or a user gesture',errorUnknown:'Audio playback failed'});
 /** @param {number|null} seconds */
 function formatTime(seconds) {
   if (seconds === null || !Number.isFinite(seconds)) return '–:––';
@@ -96,7 +96,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const list=element('ol','audio-player__list'); list.setAttribute('aria-label',text.playlist); playlist.append(listHeading,list);
   root.append(primary,settings,status); if (layout==='playlist') root.append(playlist);
   const abort=new (doc.defaultView?.AbortController ?? AbortController)(); const eventOptions={signal:abort.signal};
-  /** @type {Map<string,HTMLButtonElement>} */ const rows=new Map();
+  /** @type {Map<string,{item:HTMLLIElement,button:HTMLButtonElement,number:HTMLSpanElement,name:HTMLSpanElement,author:HTMLSpanElement}>} */ const rows=new Map();
   /** @type {PlayerState|null} */ let previousState=null;
   /** @type {string|null} */ let artworkUrl=null;
   /** @type {string|null} */ let selectedId=null;
@@ -115,24 +115,49 @@ export function mountAudioPlayer(holder, player, options = {}) {
   }
   /** @param {PlayerState} state */
   function updateStatus(state) {
-    const message=state.error ? state.error.message : localError || (state.buffering ? text.buffering : state.status==='loading' ? text.loading : '');
+    const errors={aborted:text.errorAborted,network:text.errorNetwork,decode:text.errorDecode,unsupported:text.errorUnsupported,'not-allowed':text.errorNotAllowed,unknown:text.errorUnknown};
+    const message=state.error ? errors[state.error.code] : localError || (state.buffering ? text.buffering : state.status==='loading' ? text.loading : '');
     if (status.textContent!==message) status.textContent=message;
     status.hidden=message==='';
   }
   /** @param {PlayerState} state */
   function rebuildList(state) {
-    rows.clear(); const fragment=doc.createDocumentFragment(); let index=0;
-    for (const track of state.playlist) {
-      const item=element('li'); const row=button('','audio-player__track'); row.dataset.trackId=track.id;
-      const number=element('span','audio-player__track-index'); number.textContent=String(++index); number.setAttribute('aria-hidden','true');
-      const label=element('span','audio-player__track-label'); const name=element('span','audio-player__track-title'); name.textContent=track.title || text.untitled; label.append(name);
-      if (track.artist) { const author=element('span','audio-player__track-artist'); author.textContent=track.artist; label.append(author); }
-      row.setAttribute('aria-label',track.title || text.untitled); row.append(number,label); item.append(row); fragment.append(item); rows.set(track.id,row);
-    }
+    const oldTracks=previousState?.playlist.tracks;
+    const tracks=state.playlist.tracks;
+    const structural=!oldTracks || oldTracks.length!==tracks.length || tracks.some((track,i)=>track.id!==oldTracks[i]?.id);
     const focused=doc.activeElement;
     const focusedId=focused && list.contains(focused) && 'dataset' in focused ? /** @type {HTMLElement} */ (focused).dataset.trackId : undefined;
-    list.replaceChildren(fragment); selectedId=null;
-    if (focusedId) rows.get(focusedId)?.focus({preventScroll:true});
+    const fragment=structural?doc.createDocumentFragment():null;
+    const retained=new Set();
+    let index=0;
+    for (const track of tracks) {
+      let row=rows.get(track.id);
+      if (!row) {
+        const item=element('li'); const control=button('','audio-player__track'); control.dataset.trackId=track.id;
+        const number=element('span','audio-player__track-index'); number.setAttribute('aria-hidden','true');
+        const label=element('span','audio-player__track-label'); const name=element('span','audio-player__track-title');
+        const author=element('span','audio-player__track-artist'); label.append(name,author);
+        control.append(number,label); item.append(control);
+        row={item,button:control,number,name,author}; rows.set(track.id,row);
+      }
+      retained.add(track.id);
+      const position=String(++index), name=track.title||text.untitled, artist=track.artist||'';
+      if (row.number.textContent!==position) row.number.textContent=position;
+      if (row.name.textContent!==name) row.name.textContent=name;
+      if (row.author.textContent!==artist) row.author.textContent=artist;
+      row.author.hidden=!artist;
+      const label=artist?name+' — '+artist:name;
+      if (row.button.getAttribute('aria-label')!==label) row.button.setAttribute('aria-label',label);
+      if (fragment) fragment.append(row.item);
+    }
+    if (fragment) {
+      for (const id of rows.keys()) if (!retained.has(id)) rows.delete(id);
+      list.replaceChildren(fragment);
+      if (focusedId) {
+        const selected=state.currentTrack?.id;
+        (rows.get(focusedId)?.button ?? (selected===undefined?undefined:rows.get(selected)?.button) ?? play).focus({preventScroll:true});
+      }
+    }
   }
   /** @param {PlayerState} state */
   function update(state) {
@@ -166,7 +191,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     progress.hidden=useWave||state.duration===null||state.duration<=0||progress.value>=progress.max;
     shuffle.disabled=destroyed; shuffle.setAttribute('aria-pressed',String(state.shuffle));
     const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]); repeat.disabled=destroyed;
-    updateIcon(mute,state.muted?text.unmute:text.mute,state.muted?'muted':'volume'); mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);
+    setControlIcon(mute,state.muted?'muted':'volume'); mute.title=state.muted?text.unmute:text.mute; mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);
     rate.disabled=destroyed;
     if (!rates.includes(state.playbackRate)) {
       let option=rate.querySelector('option[data-custom]');
@@ -176,7 +201,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     rate.value=String(state.playbackRate);
     if (layout==='playlist') {
       if (previousState?.playlist!==state.playlist) rebuildList(state);
-      if (selectedId!==track?.id) {if (selectedId!==null) rows.get(selectedId)?.removeAttribute('aria-current'); selectedId=track?.id??null; if (selectedId!==null) rows.get(selectedId)?.setAttribute('aria-current','true');}
+      if (selectedId!==track?.id) {if (selectedId!==null) rows.get(selectedId)?.button.removeAttribute('aria-current'); selectedId=track?.id??null; if (selectedId!==null) rows.get(selectedId)?.button.setAttribute('aria-current','true');}
     }
     if (previousState?.status!==state.status || previousState?.error!==state.error) localError='';
     updateStatus(state); previousState=state;
@@ -186,12 +211,27 @@ export function mountAudioPlayer(holder, player, options = {}) {
   previous.addEventListener('click',()=>run(()=>player.previous()),eventOptions);
   next.addEventListener('click',()=>run(()=>player.next()),eventOptions);
   seek.addEventListener('input',()=>run(()=>player.seek(seek.valueAsNumber)),eventOptions);
+  seek.addEventListener('keydown',event=>{
+    if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const min=Number(seek.min), max=Number(seek.max), value=seek.valueAsNumber;
+    let target;
+    switch(event.key) {
+      case 'Home': target=min; break;
+      case 'End': target=max; break;
+      case 'ArrowLeft': case 'ArrowDown': target=value-5; break;
+      case 'ArrowRight': case 'ArrowUp': target=value+5; break;
+      case 'PageDown': target=value-(max-min)/10; break;
+      case 'PageUp': target=value+(max-min)/10; break;
+      default: return;
+    }
+    event.preventDefault(); run(()=>player.seek(Math.max(min,Math.min(max,target))));
+  },eventOptions);
   volume.addEventListener('input',()=>run(()=>player.setVolume(volume.valueAsNumber)),eventOptions);
   mute.addEventListener('click',()=>run(()=>player.setMuted(!player.state.muted)),eventOptions);
   shuffle.addEventListener('click',()=>run(()=>player.setShuffle(!player.state.shuffle)),eventOptions);
   repeat.addEventListener('click',()=>run(()=>player.setRepeat(player.state.repeat==='off'?'all':player.state.repeat==='all'?'one':'off')),eventOptions);
   rate.addEventListener('change',()=>run(()=>player.setPlaybackRate(Number(rate.value))),eventOptions);
-  artwork.addEventListener('error',()=>{artwork.hidden=true;},eventOptions);
+  artwork.addEventListener('error',()=>{if(artwork.complete&&artwork.naturalWidth===0)artwork.hidden=true;},eventOptions);
   list.addEventListener('click',event=>{
     const target=event.target;
     if (!target || !('closest' in target) || typeof target.closest!=='function') return;

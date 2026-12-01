@@ -1,8 +1,11 @@
 """Real-media, responsive waveform and per-instance theming checks in Chromium."""
 import os
+import io
+import wave
 import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from launch import launch_browser
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
@@ -13,8 +16,7 @@ html = re.sub(r'<link rel="stylesheet"[^>]+>', '', html)
 html = re.sub(r'<script type="module"[^>]+></script>', '', html)
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True,
-        args=['--autoplay-policy=user-gesture-required'])
+    browser = launch_browser(playwright)
     page = browser.new_page(viewport={'width': 760, 'height': 1000}, color_scheme='light')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -79,6 +81,9 @@ with sync_playwright() as playwright:
     assert expanded.get_by_role('button', name='Play', exact=True).evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(0, 106, 96)'
     page.evaluate("document.querySelector('#compact').style.removeProperty('--audio-accent')")
     page.locator('#custom').uncheck()
+    page.evaluate("document.querySelector('#compact').style.setProperty('--audio-color-scheme','dark')")
+    assert compact.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).colorScheme')=='dark'
+    page.evaluate("document.querySelector('#compact').style.removeProperty('--audio-color-scheme')")
     page.locator('#theme').select_option('auto')
     page.emulate_media(color_scheme='dark')
     assert expanded.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
@@ -91,6 +96,15 @@ with sync_playwright() as playwright:
     page.set_viewport_size({'width':760,'height':1000})
     if os.environ.get('AUDIO_SCREENSHOT'):
         page.screenshot(path=os.environ['AUDIO_SCREENSHOT'],full_page=True)
+    # The demo analyzes uploaded audio on demand, without starting playback.
+    fixture=io.BytesIO()
+    with wave.open(fixture,'wb') as audio:
+        audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(16000)
+        audio.writeframes((8192).to_bytes(2,'little',signed=True)*16000)
+    page.locator('#files').set_input_files({'name':'voice.wav','mimeType':'audio/wav','buffer':fixture.getvalue()})
+    page.wait_for_function("player.state.currentTrack.title==='voice.wav' && player.state.currentTrack.waveform?.length===96 && player.state.status==='ready'")
+    assert compact.locator('.audio-player__waveform:visible').count()==1
+    assert page.evaluate('player.state.currentTrack.waveform.every(v=>Math.abs(v-.25)<.001)')
     # Missing peaks never produce decorative fake bars; the native slider remains.
     page.evaluate("unbindWaveforms();player.setPlaylist(player.state.playlist.withUpdatedTrack({id:player.state.currentTrack.id,src:player.state.currentTrack.src,title:'No peaks'}))")
     assert compact.locator('.audio-player__waveform:visible').count() == 0

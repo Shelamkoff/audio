@@ -3,3 +3,4 @@ types/
 *.tgz
 coverage/
 _site/
+__pycache__/
