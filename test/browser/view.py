@@ -1,0 +1,91 @@
+"""Offline DOM view integration checks with Chromium."""
+import base64
+import io
+import os
+from pathlib import Path
+import wave
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[2]
+files = {name: (root / 'src' / name).read_text() for name in (
+    'playlist.js', 'playback-order.js', 'player.js', 'index.js', 'view.js'
+)}
+fixture = io.BytesIO()
+with wave.open(fixture, 'wb') as audio:
+    audio.setnchannels(1)
+    audio.setsampwidth(2)
+    audio.setframerate(8000)
+    audio.writeframes(bytes(8000 * 2 * 10))
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True,
+        args=['--autoplay-policy=user-gesture-required'])
+    page = browser.new_page(viewport={'width': 360, 'height': 850})
+    page_errors = []
+    page.on('pageerror', lambda error: page_errors.append(str(error)))
+    page.set_content('<main id="first"><p id="keep">Host content</p></main><main id="second"></main>')
+    page.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
+    page.evaluate(r'''async ({files, wav}) => {
+      const urls = {};
+      for (const [name, source] of Object.entries(files)) {
+        const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
+        urls[name] = URL.createObjectURL(new Blob([linked], {type:'text/javascript'}));
+      }
+      const {Playlist, createAudioPlayer} = await import(urls['index.js']);
+      const {mountAudioPlayer} = await import(urls['view.js']);
+      const src = URL.createObjectURL(new Blob([Uint8Array.from(atob(wav), c=>c.charCodeAt(0))],{type:'audio/wav'}));
+      window.src = src;
+      window.player = createAudioPlayer({playlist:new Playlist([
+        {id:'a',src,title:'<img src=x onerror=alert(1)>',artist:'First artist'},
+        {id:'b',src,title:'Second track'}
+      ])});
+      window.v1 = mountAudioPlayer(document.querySelector('#first'), player, {layout:'playlist'});
+      window.v2 = mountAudioPlayer(document.querySelector('#second'), player, {layout:'compact'});
+    }''', {'files':files, 'wav':base64.b64encode(fixture.getvalue()).decode()})
+    first = page.locator('#first')
+    second = page.locator('#second')
+    page.wait_for_function("player.state.status==='ready'")
+    assert first.locator('.audio-player__track').count() == 2
+    assert second.locator('.audio-player__track').count() == 0
+    assert first.get_by_text('<img src=x onerror=alert(1)>', exact=True).count() == 2
+    assert first.locator('img:not([hidden])').count() == 0
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert first.get_by_role('button', name='Previous track').is_disabled()
+    first.get_by_role('button', name='Play', exact=True).focus()
+    page.keyboard.press('Enter')
+    page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
+    assert second.get_by_role('button', name='Pause', exact=True).is_visible()
+    page.evaluate("window.row=document.querySelector('#first .audio-player__track')")
+    page.wait_for_function('player.state.currentTime > .4')
+    assert page.evaluate("row===document.querySelector('#first .audio-player__track')")
+    first.get_by_role('button', name='Next track').click()
+    page.wait_for_function("player.state.currentTrack.id==='b' && player.state.status==='playing'")
+    assert first.locator('[aria-current=true]').inner_text() == '2\nSecond track'
+    first.get_by_role('button', name='Pause', exact=True).click()
+    assert page.evaluate("player.state.status==='paused'")
+    first.get_by_role('button', name='Shuffle').click()
+    assert first.get_by_role('button', name='Shuffle').get_attribute('aria-pressed') == 'true'
+    first.get_by_role('button', name='Repeat: Off').click()
+    assert page.evaluate("player.state.repeat==='all'")
+    first.get_by_label('Playback speed').select_option('1.5')
+    assert page.evaluate('player.state.playbackRate===1.5')
+    first.get_by_role('button', name='Mute', exact=True).click()
+    assert page.evaluate('player.state.muted')
+    first.get_by_role('slider', name='Seek').fill('2')
+    assert abs(page.evaluate('player.state.currentTime') - 2) < .3
+    page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({id:'b',src,title:'Renamed'}))")
+    assert first.get_by_text('Renamed', exact=True).count() == 2
+    page.set_viewport_size({'width': 1000, 'height': 850})
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.evaluate('v1.destroy();v1.destroy()')
+    assert first.locator('.audio-player').count() == 0
+    assert first.locator('#keep').count() == 1
+    assert page.evaluate("player.state.status!=='destroyed'")
+    assert second.get_by_role('button', name='Play', exact=True).is_enabled()
+    page.evaluate('player.destroy()')
+    assert second.get_by_role('button', name='Play', exact=True).is_disabled()
+    page.evaluate('v2.destroy();URL.revokeObjectURL(src)')
+    assert second.locator('.audio-player').count() == 0
+    assert not page_errors, page_errors
+    print('PASS: view playback, two layouts, two views, accessible controls, safe text, stable rows, theme layout, independent teardown')
+    browser.close()
