@@ -1,4 +1,4 @@
-import { Playlist, createAudioPlayer, createWaveformPeaks } from '../src/index.js';
+import { Playlist, createAudioPlayer, createWaveformPeaks, bindAudioWaveforms, loadAudioWaveform } from '../src/index.js';
 import { mountAudioPlayer } from '../src/view.js';
 
 // Generate original short test signals and measure the actual encoded samples.
@@ -22,6 +22,9 @@ const tracks=[tone(220,12),tone(330,16),tone(440,20)].map((track,i)=>({...track,
 let urls=tracks.map(track=>track.src);
 let generation=0;
 const player=createAudioPlayer({playlist:new Playlist(tracks)});
+const unbindWaveforms=bindAudioWaveforms(player,{
+  load:(track,signal)=>loadAudioWaveform(track.src,{signal})
+});
 const views=[
   mountAudioPlayer(document.querySelector('#compact'),player,{layout:'compact'}),
   mountAudioPlayer(document.querySelector('#standard'),player,{layout:'standard',timeline:'progress'}),
@@ -45,5 +48,5 @@ files.addEventListener('change',()=>{
 });
 window.addEventListener('pagehide',event=>{
   if(event.persisted)return;
-  for(const view of views)view.destroy();player.destroy();for(const url of urls)URL.revokeObjectURL(url);
+  unbindWaveforms();for(const view of views)view.destroy();player.destroy();for(const url of urls)URL.revokeObjectURL(url);
 });

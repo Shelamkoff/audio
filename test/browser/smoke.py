@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
-    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'index.js'
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js'
 )}
 fixture = io.BytesIO()
 with wave.open(fixture, 'wb') as audio:

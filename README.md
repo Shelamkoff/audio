@@ -63,6 +63,25 @@ const playlist = new Playlist([{ id: 'voice', src: '/voice.wav', waveform }]);
 
 The helper scans equally sized, nonempty Float32Array channels and clips amplitudes above 1. It produces at most the requested number of bins (default 96) and does not retain PCM. It does not fetch or decode audio, so the host can use precomputed peaks or decode its own files. The view falls back to a native seek bar when peaks are absent or a finite, fully seekable duration is not available. No fake waveform is drawn. Keyboard and pointer seeking use the same accessible native range input in both modes.
 
+### Automatic waveform analysis (opt-in)
+
+```js
+import { bindAudioWaveforms, loadAudioWaveform } from '@shelamkoff/audio';
+
+const unbind = bindAudioWaveforms(player, {
+  load: (track, signal) => loadAudioWaveform(track.src, { signal, bins: 96 }),
+  onError: (error, track) => console.warn('Waveform unavailable', track.id, error)
+});
+// One binding per player, shared by every mounted view.
+unbind(); // Also disposed automatically when player.destroy() is called.
+```
+
+`loadAudioWaveform(source, options)` accepts a Blob (including a File) or HTTP(S)/Blob URL. It downloads the entire file if given a URL, requires CORS permission for cross-origin URLs, uses same-origin credentials, and decodes via an OfflineAudioContext at 16 kHz. Defaults: 16 MiB encoded data, 600 seconds duration, 20 million decoded samples across channels, 96 bins. Override `maxBytes`, `maxDuration`, `maxSamples` and `bins` as appropriate. The duration/sample limits are checked **after** native decoding, not a hard memory cap for untrusted compressed files. Prefer server-generated peaks for large or untrusted media. Aborting cancels fetch and rejects the result, but cannot interrupt a native decode already in progress.
+
+The optional binding starts work only for the selected track without peaks. It aborts stale jobs, ignores late results, preserves newer track metadata and playback position, and does not retry failures while the same source remains selected. A provider can return null to skip analysis. Existing peaks always take precedence. Errors never stop playback, and the seek bar remains usable. A custom provider may use its own authorized fetch or precomputed peaks. Relative URLs are resolved against the document base when analysis starts; keep the base stable or provide a provider with explicit source URLs.
+
+The demo opts into analysis for local files. The core does not automatically download complete audio files.
+
 ### Theming
 
 The default theme follows the system preference. Set a theme at mount or call `view.setTheme('dark')` to change it independently of other views. Import the stylesheet only if using the DOM view.
@@ -119,6 +138,7 @@ python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
 python test/browser/waveform.py
+python test/browser/loader.py
 ```
 
 Set `CHROMIUM_PATH` to use a locally installed Chromium executable. Tests generate their own silent WAV data and use Blob URLs. They do not establish Firefox, Safari or network-stream compatibility.

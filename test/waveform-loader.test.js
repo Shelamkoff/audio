@@ -1,0 +1,83 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { AudioPlayer } from '../src/player.js';
+import { Playlist, loadAudioWaveform, bindAudioWaveforms } from '../src/index.js';
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const defer = () => { let resolve, reject; const promise = new Promise((ok, fail) => {resolve=ok;reject=fail;}); return {promise,resolve,reject}; };
+class Media extends EventTarget {
+  src=''; paused=true; readyState=0; duration=NaN; currentTime=0; ended=false; seeking=false;
+  volume=1; muted=false; playbackRate=1; defaultPlaybackRate=1; error=null;
+  buffered={length:0}; seekable={length:0}; loads=0;
+  pause() { this.paused=true; }
+  load() { this.loads++; }
+  removeAttribute() { this.src=''; }
+}
+const track = (id, fields={}) => ({id,src:'/'+id+'.wav',...fields});
+function setup(tracks=[track('a'),track('b')]) {
+  const media=new Media();
+  return {media,player:new AudioPlayer(media,()=> 'https://example.test/',{playlist:new Playlist(tracks)})};
+}
+
+test('binding analyzes only the selected track; edits preserve playback source and current metadata', async () => {
+  const {player,media}=setup(); const job=defer(); const calls=[];
+  const dispose=bindAudioWaveforms(player,{load:(t,signal)=>{calls.push([t.id,signal]);return job.promise;}});
+  await tick(); assert.equal(calls.length,1); assert.equal(calls[0][0],'a');
+  player.setVolume(.5); const loads=media.loads;
+  player.setPlaylist(player.state.playlist.withUpdatedTrack(track('a',{title:'Renamed'})));
+  await tick(); assert.equal(calls.length,1);
+  job.resolve([.1,.9]); await tick();
+  assert.deepEqual(player.state.currentTrack.waveform,[.1,.9]);
+  assert.equal(player.state.currentTrack.title,'Renamed');
+  assert.equal(media.loads,loads); assert.equal(player.state.playlist.get('b').waveform,undefined);
+  dispose(); player.destroy();
+});
+test('binding aborts replaced tracks and ignores late results, including same ID with new source', async () => {
+  const {player}=setup(); const jobs=[];
+  const dispose=bindAudioWaveforms(player,{load:(t,signal)=>{const job=defer();jobs.push({...job,t,signal});return job.promise;}});
+  await tick(); player.select('b'); await tick();
+  assert.equal(jobs[0].signal.aborted,true);
+  player.setPlaylist(new Playlist([track('b',{src:'/replacement.wav'})])); await tick();
+  assert.equal(jobs[1].signal.aborted,true);
+  jobs[0].resolve([.1]); jobs[1].resolve([.2]); await tick();
+  assert.equal(player.state.currentTrack.waveform,undefined);
+  jobs[2].resolve([.8]); await tick(); assert.deepEqual(player.state.currentTrack.waveform,[.8]);
+  dispose(); player.destroy();
+});
+test('host-supplied waveform wins and disposal cancels queued or in-flight work', async () => {
+  const {player}=setup(); const job=defer(); let signal;
+  const dispose=bindAudioWaveforms(player,{load:(t,s)=>{signal=s;return job.promise;}});
+  await tick(); player.setPlaylist(player.state.playlist.withUpdatedTrack(track('a',{waveform:[.7]})));
+  assert.equal(signal.aborted,true); job.resolve([.1]); await tick();
+  assert.deepEqual(player.state.currentTrack.waveform,[.7]);
+  dispose(); dispose(); player.destroy();
+  const second=setup().player; let called=false;
+  const unbind=bindAudioWaveforms(second,{load:()=>{called=true;return [.1];}});
+  unbind(); await tick(); assert.equal(called,false); second.destroy();
+});
+test('provider failures and invalid results are reported once per selection without disturbing player', async () => {
+  const {player}=setup(); const errors=[]; let attempts=0;
+  const dispose=bindAudioWaveforms(player,{load:()=>{attempts++;if(attempts===1)throw Error('load failed');return [2];},onError:(e,t)=>{errors.push([e,t.id]);throw Error('observer');}});
+  await tick(); player.setVolume(.4); await tick();
+  assert.equal(attempts,1); assert.equal(errors.length,1); assert.equal(player.state.error,null);
+  player.select('b'); await tick(); assert.equal(attempts,2); assert.equal(errors.length,2);
+  assert.equal(player.state.currentTrack.waveform,undefined);
+  dispose(); player.destroy();
+});
+test('destroying player aborts analysis; existing peaks and null results are not retried', async () => {
+  const {player}=setup([track('a',{waveform:[1]}),track('b'),track('c')]);const jobs=[];
+  const dispose=bindAudioWaveforms(player,{load:(t,signal)=>{const job=defer();jobs.push({...job,signal});return job.promise;}});
+  await tick(); assert.equal(jobs.length,0);player.select('b');await tick();
+  jobs[0].resolve(null);await tick();player.setMuted(true);await tick();assert.equal(jobs.length,1);
+  player.select('c');await tick();player.destroy();assert.equal(jobs[1].signal.aborted,true);
+  jobs[1].reject(Error('late'));await tick();dispose();assert.equal(player.state.status,'destroyed');
+});
+test('loader validates limits and aborted signals before accessing browser decoder', async () => {
+  for(const options of [{bins:0},{maxBytes:0},{maxDuration:Infinity},{maxSamples:0},null,[]]) {
+    await assert.rejects(loadAudioWaveform(new Blob(['x']),options),TypeError);
+  }
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(loadAudioWaveform(new Blob(['x']),{signal:abort.signal}),{name:'AbortError'});
+  await assert.rejects(loadAudioWaveform(new Blob(['xx']),{maxBytes:1}),RangeError);
+  await assert.rejects(loadAudioWaveform(new Blob(['x'])),{name:'NotSupportedError'});
+});

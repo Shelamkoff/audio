@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
-    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'index.js', 'view-graphics.js', 'view.js'
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view.js'
 )}
 html = (root / 'demo' / 'index.html').read_text()
 html = re.sub(r'<link rel="stylesheet"[^>]+>', '', html)
@@ -29,9 +29,9 @@ with sync_playwright() as playwright:
       }
       const linked = demo.replace(/(from ['"])\.\.\/src\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
       // Expose the test composition only in the harness, not in production.
-      const moduleUrl = URL.createObjectURL(new Blob([linked+'\nexport {player,views};'], {type:'text/javascript'}));
-      const {player,views} = await import(moduleUrl);
-      window.player=player;window.views=views;
+      const moduleUrl = URL.createObjectURL(new Blob([linked+'\nexport {player,views,unbindWaveforms};'], {type:'text/javascript'}));
+      const {player,views,unbindWaveforms} = await import(moduleUrl);
+      window.player=player;window.views=views;window.unbindWaveforms=unbindWaveforms;
     }''', {'files': files, 'demo': (root / 'demo' / 'demo.js').read_text()})
     page.wait_for_function("player.state.status==='ready' && document.querySelector('#compact [data-timeline=waveform]')")
     compact = page.locator('#compact')
@@ -92,7 +92,7 @@ with sync_playwright() as playwright:
     if os.environ.get('AUDIO_SCREENSHOT'):
         page.screenshot(path=os.environ['AUDIO_SCREENSHOT'],full_page=True)
     # Missing peaks never produce decorative fake bars; the native slider remains.
-    page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({id:player.state.currentTrack.id,src:player.state.currentTrack.src,title:'No peaks'}))")
+    page.evaluate("unbindWaveforms();player.setPlaylist(player.state.playlist.withUpdatedTrack({id:player.state.currentTrack.id,src:player.state.currentTrack.src,title:'No peaks'}))")
     assert compact.locator('.audio-player__waveform:visible').count() == 0
     assert compact.get_by_role('slider',name='Seek').is_enabled()
     page.evaluate("views[0].destroy();window.destroyedTheme=(()=>{try{views[0].setTheme('dark')}catch(e){return e.name}})()")

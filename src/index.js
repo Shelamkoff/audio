@@ -9,3 +9,6 @@ export { Playlist, createTrack } from './playlist.js';
 /** @typedef {import('./player.js').RepeatMode} RepeatMode */
 export { createAudioPlayer } from './player.js';
 export { createWaveformPeaks } from './waveform.js';
+/** @typedef {import('./waveform-loader.js').WaveformLoadOptions} WaveformLoadOptions */
+/** @typedef {import('./waveform-loader.js').WaveformBindingOptions} WaveformBindingOptions */
+export { loadAudioWaveform, bindAudioWaveforms } from './waveform-loader.js';

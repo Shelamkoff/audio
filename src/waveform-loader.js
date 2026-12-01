@@ -1,0 +1,130 @@
+import { createWaveformPeaks } from './waveform.js';
+import { resolveMediaUrl } from './playlist.js';
+
+/** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal}} WaveformLoadOptions */
+/** @param {unknown} value @param {string} name */
+function positiveInteger(value, name) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new TypeError('Invalid ' + name);
+}
+
+/** @template T @param {Promise<T>} promise @param {AbortSignal|undefined} signal @returns {Promise<T>} */
+function abortable(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const abort = () => { cleanup(); reject(signal.reason); };
+    promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
+  });
+}
+
+/** @param {string} url @param {number} maxBytes @param {AbortSignal|undefined} signal */
+async function readUrl(url, maxBytes, signal) {
+  const response = await fetch(url, { credentials:'same-origin', ...(signal ? {signal} : {}) });
+  const body = response.body;
+  if (response.status !== 200 || !body) {
+    if (body) void body.cancel().catch(() => {});
+    throw new DOMException('A complete audio response is required','NetworkError');
+  }
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    void body.cancel().catch(() => {});
+    throw new RangeError('Audio file exceeds the encoded byte limit');
+  }
+  const reader = body.getReader();
+  /** @type {Uint8Array[]} */ const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (value.byteLength > maxBytes - length) throw new RangeError('Audio file exceeds the encoded byte limit');
+      chunks.push(value); length += value.byteLength;
+    }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally { reader.releaseLock(); }
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
+  return result.buffer;
+}
+
+/**
+ * Opt-in whole-file analysis using an offline decoder at 16 kHz. URL requests
+ * require CORS permission and use same-origin credentials. Encoded byte limits
+ * apply before decoding; duration/sample limits apply AFTER native decoding.
+ * Aborting rejects promptly but cannot interrupt a running native decode.
+ * @param {Blob|string} source
+ * @param {WaveformLoadOptions} [options]
+ * @returns {Promise<readonly number[]>}
+ */
+export async function loadAudioWaveform(source, options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Expected waveform options');
+  const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,signal} = options;
+  positiveInteger(bins,'bins'); if (bins>512) throw new TypeError('Expected 1–512 waveform bins');
+  positiveInteger(maxBytes,'maxBytes'); positiveInteger(maxSamples,'maxSamples');
+  if (typeof maxDuration!=='number' || !Number.isFinite(maxDuration) || maxDuration<=0) throw new TypeError('Invalid maxDuration');
+  signal?.throwIfAborted();
+  if (typeof source !== 'string' && !(source instanceof Blob)) throw new TypeError('Expected an audio Blob or URL');
+  if (source instanceof Blob && source.size>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
+  if (typeof OfflineAudioContext==='undefined') throw new DOMException('Offline audio decoding is unavailable','NotSupportedError');
+  const url = typeof source==='string' ? resolveMediaUrl(source,typeof document==='undefined'?undefined:document.baseURI) : null;
+  const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(source.arrayBuffer(),signal);
+  signal?.throwIfAborted();
+  if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
+  const decoder = new OfflineAudioContext(1,1,16000);
+  const audio = await abortable(decoder.decodeAudioData(bytes),signal);
+  signal?.throwIfAborted();
+  if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
+  return createWaveformPeaks(Array.from({length:audio.numberOfChannels},(_,index)=>audio.getChannelData(index)),bins);
+}
+
+/** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
+/** @typedef {import('./playlist.js').Track} Track */
+/** @typedef {{load:(track:Track,signal:AbortSignal)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
+/** @typedef {{track:Track,controller:AbortController}} Job */
+
+/**
+ * Opt in once per controller, not once per view. The host chooses how to load
+ * waveform data. Only the currently selected track is analyzed. Errors never
+ * change playback state; returning null opts out of the selected occurrence.
+ * @param {AudioPlayer} player
+ * @param {WaveformBindingOptions} options
+ * @returns {()=>void} Idempotent teardown; also triggered by player.destroy().
+ */
+export function bindAudioWaveforms(player, options) {
+  if (!options || typeof options.load!=='function' || (options.onError!==undefined && typeof options.onError!=='function')) throw new TypeError('Expected a waveform provider');
+  const {load,onError}=options;
+  /** @type {Job|null} */ let job=null;
+  let disposed=false;
+  const cancel=()=>{const old=job;job=null;old?.controller.abort();};
+  /** @param {Job} candidate */
+  function isCurrent(candidate) {
+    const track=player.state.currentTrack;
+    return !disposed && job===candidate && !candidate.controller.signal.aborted && player.state.status!=='destroyed' && track!==null && track.id===candidate.track.id && track.src===candidate.track.src && track.waveform===undefined;
+  }
+  function observe() {
+    if (disposed) return;
+    const {status,currentTrack:track}=player.state;
+    if (status==='destroyed') { dispose(); return; }
+    if (!track || track.waveform!==undefined) { cancel(); return; }
+    if (job?.track.id===track.id && job.track.src===track.src) return;
+    cancel();
+    const current={track,controller:new AbortController()};job=current;
+    void Promise.resolve().then(async()=>{
+      if (!isCurrent(current)) return;
+      const waveform=await load(track,current.controller.signal);
+      if (!isCurrent(current) || waveform===null) return;
+      const state=player.state;
+      if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform}));
+    }).catch(error=>{
+      if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }
+    });
+  }
+  const unsubscribe=player.subscribe(observe);
+  function dispose() { if (disposed) return;disposed=true;unsubscribe();cancel(); }
+  observe();
+  return dispose;
+}
