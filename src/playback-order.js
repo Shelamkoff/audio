@@ -9,6 +9,8 @@ export class PlaybackOrder {
   #canonical;
   /** @type {readonly string[]} */
   #ids;
+  /** @type {Map<string, number>} */
+  #index = new Map();
   #shuffle = false;
   /** @type {() => number} */
   #random;
@@ -17,7 +19,12 @@ export class PlaybackOrder {
   constructor(ids, random = Math.random) {
     this.#canonical = Object.freeze([...ids]);
     this.#ids = this.#canonical;
+    this.#reindex();
     this.#random = random;
+  }
+
+  #reindex() {
+    this.#index = new Map(this.#ids.map((id, index) => [id, index]));
   }
 
   get ids() { return this.#ids; }
@@ -42,6 +49,7 @@ export class PlaybackOrder {
     if (enabled === this.#shuffle) return;
     const rest = enabled ? this.#permutation(this.#canonical.filter(id => id !== selected)) : null;
     this.#ids = rest === null ? this.#canonical : Object.freeze(selected === null ? rest : [selected, ...rest]);
+    this.#reindex();
     this.#shuffle = enabled;
   }
 
@@ -51,6 +59,7 @@ export class PlaybackOrder {
     if (!this.#shuffle) {
       this.#canonical = canonical;
       this.#ids = canonical;
+      this.#reindex();
       return;
     }
     const membership = new Set(canonical);
@@ -64,13 +73,14 @@ export class PlaybackOrder {
     }
     this.#canonical = canonical;
     this.#ids = Object.freeze(next);
+    this.#reindex();
   }
 
   /** @param {string|null} selected @param {1|-1} direction @param {RepeatMode} repeat @returns {string|null} */
   adjacent(selected, direction, repeat) {
     if (selected === null || this.#ids.length < 2) return null;
-    const index = this.#ids.indexOf(selected);
-    if (index < 0) return null;
+    const index = this.#index.get(selected);
+    if (index === undefined) return null;
     const target = index + direction;
     if (target >= 0 && target < this.#ids.length) return this.#ids[target] ?? null;
     if (repeat !== 'all') return null;
@@ -79,7 +89,7 @@ export class PlaybackOrder {
 
   /** @param {string|null} selected @param {RepeatMode} repeat @returns {string|null} */
   afterEnd(selected, repeat) {
-    if (selected === null || !this.#ids.includes(selected)) return null;
+    if (selected === null || !this.#index.has(selected)) return null;
     if (repeat === 'one' || (repeat === 'all' && this.#ids.length === 1)) return selected;
     return this.adjacent(selected, 1, repeat);
   }

@@ -165,3 +165,43 @@ test('destroy aborts, notifies once and releases resource', async () => {
   await assert.rejects(player.play(), { name: 'InvalidStateError' });
   assert.throws(() => player.subscribe(() => {}), { name: 'InvalidStateError' });
 });
+
+test('stop after a fatal native error reloads instead of leaving paused error state', async () => {
+  const { player, media } = setup(); media.ready();
+  media.error = { code: 3 }; media.fire('error');
+  const loads = media.loads;
+  player.stop();
+  assert.equal(media.loads, loads + 1);
+  assert.equal(player.state.status, 'loading');
+  assert.equal(player.state.error, null);
+  media.ready(); await start(player, media);
+  assert.equal(player.state.status, 'playing');
+});
+test('seek completion reconciles ended state when native ended clears asynchronously', async () => {
+  const { player, media } = setup(list('a')); media.ready();
+  await start(player, media); media.currentTime = 120; media.end();
+  assert.equal(player.state.status, 'ended');
+  media.seeking = true; player.seek(10);
+  media.ended = false; media.seeking = false; media.fire('seeked');
+  assert.equal(player.state.status, 'paused');
+  assert.equal(player.state.currentTime, 10);
+});
+test('native error takes priority over an earlier generic play rejection', async () => {
+  const { player, media } = setup(); media.ready();
+  const pending = player.play(); media.error = { code: 3 }; media.paused = true;
+  media.plays[0].reject(new DOMException('generic rejection', 'NotSupportedError'));
+  await assert.rejects(pending, { name: 'EncodingError' });
+  assert.equal(player.state.status, 'error');
+  assert.equal(player.state.error.code, 'decode');
+});
+test('native settings events update an empty player and failed changes report actual settings', () => {
+  const { player, media } = setup(list());
+  media.volume = .4; media.fire('volumechange');
+  assert.equal(player.state.volume, .4);
+  media.playbackRate = 1.25; media.fire('ratechange');
+  assert.equal(player.state.playbackRate, 1.25);
+  let value = .4;
+  Object.defineProperty(media, 'volume', { get: () => value, set: v => { value = Math.min(v, .5); } });
+  assert.throws(() => player.setVolume(.8), { name: 'NotSupportedError' });
+  assert.equal(player.state.volume, .5);
+});

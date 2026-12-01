@@ -223,10 +223,11 @@ export class AudioPlayer {
   #settle(attempt,error) {
     if (this.#pending !== attempt || !this.#media) return;
     this.#pending = null;
-    if (error || this.#media.paused) {
-      const reason = error ?? nativeFailure(1);
+    const nativeError = this.#media.error;
+    if (nativeError || error || this.#media.paused) {
+      const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);
       this.#intent = false; this.#buffering = false; this.#error = reason;
-      this.#status = reason.code === 'unsupported' ? 'error' : this.#media.readyState >= 1 ? 'paused' : 'loading';
+      this.#status = nativeError || reason.code === 'unsupported' ? 'error' : this.#media.readyState >= 1 ? 'paused' : 'loading';
       attempt.reject(asException(reason));
     } else { this.#status = 'playing'; this.#buffering = false; attempt.resolve(); }
     this.#emit();
@@ -241,7 +242,7 @@ export class AudioPlayer {
   stop() {
     const media = this.#audio(); if (this.#selected === null) return;
     this.#cancel(); media.pause();
-    if (media.seekable.length > 0) { media.currentTime = media.seekable.start(0); this.#status = 'paused'; }
+    if (this.#status !== 'error' && !media.error && media.seekable.length > 0) { media.currentTime = media.seekable.start(0); this.#status = 'paused'; }
     else this.#load(this.#selected);
     this.#emit();
   }
@@ -280,7 +281,7 @@ export class AudioPlayer {
     if (media.volume !== value) throw failure('NotSupportedError','Volume cannot be changed');
   }
   /** @param {number} value */
-  setVolume(value) { this.#setVolume(value); this.#emit(); }
+  setVolume(value) { this.#audio(); try { this.#setVolume(value); } finally { this.#emit(); } }
   /** @param {boolean} value */
   setMuted(value) { const media=this.#audio(); boolean(value,'muted'); media.muted=value; this.#emit(); }
   /** @param {number} value */
@@ -291,12 +292,16 @@ export class AudioPlayer {
     catch { try { media.defaultPlaybackRate=defaultBefore; media.playbackRate=before; } catch { /* native limitation */ } throw failure('NotSupportedError','Playback rate cannot be changed'); }
   }
   /** @param {number} value */
-  setPlaybackRate(value) { this.#setRate(value); this.#emit(); }
+  setPlaybackRate(value) { this.#audio(); try { this.#setRate(value); } finally { this.#emit(); } }
 
   /** @param {string} type */
   #onMedia(type) {
     const media=this.#media;
-    if (!media || this.#selected === null) return;
+    if (!media) return;
+    if (this.#selected === null) {
+      if (type === 'volumechange' || type === 'ratechange') this.#emit();
+      return;
+    }
     if (type === 'error' && media.error) {
       const pending=this.#pending; this.#pending=null; this.#intent=false; this.#buffering=false;
       this.#error=nativeFailure(media.error.code); this.#status='error'; pending?.reject(asException(this.#error));
@@ -310,6 +315,7 @@ export class AudioPlayer {
     } else if (type==='waiting' && this.#intent && !media.paused && media.readyState<3) this.#buffering=true;
     else if (type==='canplay' && media.readyState>=3) this.#buffering=false;
     else if (type==='pause' && media.paused && !media.ended && !this.#pending && this.#status==='playing') { this.#intent=false; this.#buffering=false; this.#status='paused'; }
+    if (this.#status==='ended' && !this.#intent && !media.ended && (type==='seeked' || type==='timeupdate')) this.#status='paused';
     if (this.#status==='loading' && media.readyState>=1) this.#status='ready';
     this.#emit();
   }
