@@ -8,13 +8,24 @@
   <link rel="stylesheet" href="./demo.css">
 </head>
 <body>
-  <main>
-    <h1>Audio player</h1>
-    <p>Two independent views of the same headless controller. The starting playlist contains generated test tones, not external media.</p>
-    <label class="file-label">Replace playlist with local audio files <input id="files" type="file" accept="audio/*" multiple></label>
-    <p id="message" role="status"></p>
-    <section><h2>Playlist</h2><div id="expanded"></div></section>
+  <main id="demo" data-theme="auto">
+    <header class="demo-header">
+      <h1>Audio player</h1>
+      <p>Three views of one playback controller. Try seeking through the waveform, changing speed, or selecting a track.</p>
+      <div class="demo-settings">
+        <label>Theme <select id="theme"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <label class="demo-check"><input id="custom" type="checkbox"> Custom accent</label>
+      </div>
+    </header>
     <section><h2>Compact</h2><div id="compact"></div></section>
+    <section><h2>Standard · progress bar</h2><div id="standard"></div></section>
+    <section><h2>Playlist</h2><div id="expanded"></div></section>
+    <section class="demo-files">
+      <h2>Local audio</h2>
+      <label class="file-label">Replace the playlist <input id="files" type="file" accept="audio/*" multiple></label>
+      <p>Demo tracks use generated audio with measured PCM peaks. Local files play without waveform data; the player falls back to a normal seek bar.</p>
+      <p id="message" role="status"></p>
+    </section>
   </main>
   <script type="module" src="./demo.js"></script>
 </body>

@@ -1,0 +1,104 @@
+"""Real-media, responsive waveform and per-instance theming checks in Chromium."""
+import os
+import re
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[2]
+files = {name: (root / 'src' / name).read_text() for name in (
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'index.js', 'view-graphics.js', 'view.js'
+)}
+html = (root / 'demo' / 'index.html').read_text()
+html = re.sub(r'<link rel="stylesheet"[^>]+>', '', html)
+html = re.sub(r'<script type="module"[^>]+></script>', '', html)
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True,
+        args=['--autoplay-policy=user-gesture-required'])
+    page = browser.new_page(viewport={'width': 760, 'height': 1000}, color_scheme='light')
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_content(html)
+    page.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
+    page.add_style_tag(content=(root / 'demo' / 'demo.css').read_text())
+    page.evaluate(r'''async ({files, demo}) => {
+      const urls = {};
+      for (const [name, source] of Object.entries(files)) {
+        const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
+        urls[name] = URL.createObjectURL(new Blob([linked], {type:'text/javascript'}));
+      }
+      const linked = demo.replace(/(from ['"])\.\.\/src\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
+      // Expose the test composition only in the harness, not in production.
+      const moduleUrl = URL.createObjectURL(new Blob([linked+'\nexport {player,views};'], {type:'text/javascript'}));
+      const {player,views} = await import(moduleUrl);
+      window.player=player;window.views=views;
+    }''', {'files': files, 'demo': (root / 'demo' / 'demo.js').read_text()})
+    page.wait_for_function("player.state.status==='ready' && document.querySelector('#compact [data-timeline=waveform]')")
+    compact = page.locator('#compact')
+    standard = page.locator('#standard')
+    expanded = page.locator('#expanded')
+    assert compact.locator('.audio-player__waveform:visible').count() == 1
+    assert expanded.locator('.audio-player__waveform:visible').count() == 1
+    assert standard.locator('.audio-player__waveform:visible').count() == 0
+    assert compact.locator('.audio-player__waveform > svg rect').count() == 80
+    assert page.evaluate('new Set([...document.querySelectorAll("#compact .audio-player__waveform > svg rect")].map(r=>r.getAttribute("height"))).size > 10')
+    # The rendered amplitude must be derived from the exact selected track's PCM peaks.
+    assert page.evaluate('''Array.from(document.querySelectorAll('#compact .audio-player__waveform > svg rect')).every((r,i)=>Math.abs(+r.getAttribute('height')-Math.max(6,player.state.currentTrack.waveform[i]*94))<1e-8)''')
+    assert compact.get_by_role('button', name='More controls').get_attribute('aria-expanded') == 'false'
+    assert compact.get_by_role('button', name='Next track').count() == 0
+    compact.get_by_role('button', name='More controls').click()
+    assert compact.get_by_role('button', name='More controls').get_attribute('aria-expanded') == 'true'
+    assert compact.get_by_role('button', name='Next track').is_visible()
+    compact.get_by_role('button', name='More controls').click()
+    seek = compact.get_by_role('slider', name='Seek')
+    seek.focus()
+    page.keyboard.press('End')
+    page.wait_for_function('player.state.currentTime > 11.8')
+    page.keyboard.press('Home')
+    page.wait_for_function('player.state.currentTime < .2')
+    seek.click(position={'x':seek.bounding_box()['width']*.75,'y':seek.bounding_box()['height']/2})
+    page.wait_for_function('Math.abs(player.state.currentTime-9)<.6')
+    page.evaluate("player.seek(5); window.bar=document.querySelector('#compact .audio-player__waveform > svg rect')")
+    assert page.evaluate("Math.abs(parseFloat(document.querySelector('#compact .audio-player__waveform').style.getPropertyValue('--_audio-progress'))-5/12*100)<1")
+    compact.get_by_role('button', name='Play', exact=True).click()
+    page.wait_for_function("player.state.status==='playing' && player.state.currentTime > 5.3")
+    assert page.evaluate("bar===document.querySelector('#compact .audio-player__waveform > svg rect')")
+    compact.get_by_role('button', name='Pause', exact=True).click()
+    # Theme choices are per view and host overrides inherit through the component.
+    page.locator('#theme').select_option('dark')
+    assert compact.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
+    assert page.evaluate("""(()=>{try{views[0].setTheme('invalid')}catch(e){return e.name==='TypeError' && document.querySelector('#compact .audio-player').dataset.theme==='dark'}return false})()""")
+    page.evaluate("views[0].setTheme('light')")
+    assert compact.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(255, 255, 255)'
+    assert expanded.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
+    page.locator('#theme').select_option('light')
+    page.locator('#custom').check()
+    assert compact.get_by_role('button', name='Play', exact=True).evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(0, 106, 96)'
+    page.evaluate("document.querySelector('#compact').style.setProperty('--audio-accent','#a63c19')")
+    assert compact.get_by_role('button', name='Play', exact=True).evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(166, 60, 25)'
+    assert expanded.get_by_role('button', name='Play', exact=True).evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(0, 106, 96)'
+    page.evaluate("document.querySelector('#compact').style.removeProperty('--audio-accent')")
+    page.locator('#custom').uncheck()
+    page.locator('#theme').select_option('auto')
+    page.emulate_media(color_scheme='dark')
+    assert expanded.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
+    page.emulate_media(color_scheme='light')
+    # Container-width reflow (not just viewport breakpoint).
+    for width in [320, 360, 760, 1200]:
+        page.set_viewport_size({'width':width,'height':1000})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        assert compact.locator('.audio-player').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1'), width
+    page.set_viewport_size({'width':760,'height':1000})
+    if os.environ.get('AUDIO_SCREENSHOT'):
+        page.screenshot(path=os.environ['AUDIO_SCREENSHOT'],full_page=True)
+    # Missing peaks never produce decorative fake bars; the native slider remains.
+    page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({id:player.state.currentTrack.id,src:player.state.currentTrack.src,title:'No peaks'}))")
+    assert compact.locator('.audio-player__waveform:visible').count() == 0
+    assert compact.get_by_role('slider',name='Seek').is_enabled()
+    page.evaluate("views[0].destroy();window.destroyedTheme=(()=>{try{views[0].setTheme('dark')}catch(e){return e.name}})()")
+    assert page.evaluate("destroyedTheme==='InvalidStateError'")
+    assert expanded.locator('.audio-player').count() == 1
+    assert not errors, errors
+    page.evaluate('views[1].destroy();views[2].destroy();player.destroy()')
+    print('PASS: real waveform peaks, native keyboard seeking, stable geometry, fallback, three layouts, themes, inherited overrides, 320px reflow and disposal')
+    browser.close()

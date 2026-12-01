@@ -15,7 +15,7 @@ const playlist = new Playlist([
 ]);
 const player = createAudioPlayer({ playlist, repeat: 'all' });
 const view = mountAudioPlayer(document.querySelector('#player'), player, {
-  layout: 'playlist', showArtwork: true
+  layout: 'playlist', timeline: 'waveform', theme: 'auto', showArtwork: true
 });
 // Headless use does not require the view or stylesheet.
 const unsubscribe = player.subscribe(state => {
@@ -35,15 +35,67 @@ Snapshots are immutable. Read the initial state through `player.state`; `subscri
 
 ## View
 
-`mountAudioPlayer(holder, player, options)` supports `layout: 'playlist' | 'compact'` (playlist by default), `showArtwork` (false by default), and partial `labels` to localize control text. Multiple views may subscribe to one player; destroying a view does not destroy its controller. All controls are native buttons, range inputs and a speed select. Track content is rendered as text.
+`mountAudioPlayer(holder, player, options)` creates an optional DOM view.
 
-Import the stylesheet only if using the DOM view. Override CSS variables on `.audio-player` after the default stylesheet, e.g. `--audio-bg`, `--audio-surface`, `--audio-text`, `--audio-muted`, `--audio-border`, `--audio-accent`, `--audio-on-accent`, `--audio-radius`, `--audio-gap`. The default theme follows the system light/dark preference.
+| Option | Values | Default |
+|---|---|---|
+| `layout` | `compact`, `standard`, `playlist` | `playlist` |
+| `timeline` | `waveform`, `progress` | `waveform` |
+| `theme` | `auto`, `light`, `dark` | `auto` |
+| `showArtwork` | boolean | false |
+| `labels` | partial `PlayerLabels` | English |
+
+Compact mode exposes playback, timeline and speed directly; its More controls button expands track navigation, shuffle, repeat and volume. Standard mode shows those controls without the playlist; playlist mode also shows track rows. Multiple views may subscribe to one player; destroying a view does not destroy its controller. All controls are native buttons, range inputs and a speed select. Track content is rendered as text.
+
+### Real waveform data
+
+Pass an optional `waveform` array of 1–512 finite absolute PCM peaks in [0,1] on each track. The array represents consecutive, equal-duration intervals of the whole recording, and is copied and frozen. The display aggregates at most 80 bars by maximum peak, with a small visual minimum height for silence.
+
+```js
+import { createWaveformPeaks, Playlist } from '@shelamkoff/audio';
+
+// decodedBuffer is an AudioBuffer already obtained by the host.
+const channels = Array.from({ length: decodedBuffer.numberOfChannels },
+  (_, channel) => decodedBuffer.getChannelData(channel));
+const waveform = createWaveformPeaks(channels, 96);
+const playlist = new Playlist([{ id: 'voice', src: '/voice.wav', waveform }]);
+```
+
+The helper scans equally sized, nonempty Float32Array channels and clips amplitudes above 1. It produces at most the requested number of bins (default 96) and does not retain PCM. It does not fetch or decode audio, so the host can use precomputed peaks or decode its own files. The view falls back to a native seek bar when peaks are absent or a finite, fully seekable duration is not available. No fake waveform is drawn. Keyboard and pointer seeking use the same accessible native range input in both modes.
+
+### Theming
+
+The default theme follows the system preference. Set a theme at mount or call `view.setTheme('dark')` to change it independently of other views. Import the stylesheet only if using the DOM view.
+
+Public CSS custom properties inherit from the host container or can be set directly on `.audio-player`. No global theme class, rebuild, or changes to the controller are required. The selected light/dark palette supplies defaults for unspecified tokens.
+
+```css
+.article-audio {
+  --audio-accent: #006a60;
+  --audio-on-accent: #fff;
+  --audio-radius: 8px;
+  --audio-padding: 12px;
+  --audio-control-size: 44px;
+  --audio-wave-height: 40px;
+  --audio-wave-played: var(--audio-accent);
+}
+```
+
+| Role | Public CSS tokens |
+|---|---|
+| Surfaces and text | `--audio-bg`, `--audio-surface`, `--audio-text`, `--audio-muted`, `--audio-border` |
+| Actions | `--audio-accent`, `--audio-on-accent`, `--audio-focus`, `--audio-disabled-opacity` |
+| Waveform and buffer | `--audio-wave-unplayed`, `--audio-wave-played`, `--audio-playhead`, `--audio-playhead-width`, `--audio-wave-height`, `--audio-buffer-color`, `--audio-buffer-track` |
+| Shape and layout | `--audio-radius`, `--audio-border-width`, `--audio-gap`, `--audio-padding`, `--audio-control-size`, `--audio-control-radius`, `--audio-play-radius`, `--audio-icon-size`, `--audio-artwork-size`, `--audio-artwork-radius`, `--audio-list-max-height` |
+| Typography | `--audio-font-family`, `--audio-font-size`, `--audio-line-height`, `--audio-title-size`, `--audio-secondary-size`, `--audio-time-size` |
+
+Keep foreground/background pairs readable when supplying a custom palette; set both accent and on-accent colors. Keep controls large enough for keyboard and touch users. Tokens beginning with `--_audio-` are internal implementation details, not public customization points.
 
 ## Online demo
 
 [Open the GitHub Pages demo](https://shelamkoff.github.io/audio/) (after Pages is enabled and deployed).
 
-The site contains both player layouts, generated test tones, and local-file playlists. The Pages workflow runs on pushes to `master` and can also be started manually. It tests the library and publishes only the static demo and browser source assets, with no npm install or build dependencies.
+The site contains three player layouts, real waveforms for generated test audio, a light/dark/system selector, a custom accent example, and local-file playlists. The Pages workflow runs on pushes to `master` and can also be started manually. It tests the library and publishes only the static demo and browser source assets, with no npm install or build dependencies.
 
 For the initial setup, open the repository's **Settings → Pages** and select **GitHub Actions** as the publishing source. Then run the **Deploy audio demo to GitHub Pages** workflow from the Actions tab. The build is also available locally with `npm run build:pages`; serve the generated `_site/` directory with a static HTTP server.
 
@@ -66,11 +118,12 @@ pip install playwright
 python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
+python test/browser/waveform.py
 ```
 
 Set `CHROMIUM_PATH` to use a locally installed Chromium executable. Tests generate their own silent WAV data and use Blob URLs. They do not establish Firefox, Safari or network-stream compatibility.
 
-Serve the repository with any static HTTP server and open `/demo/` to explore both layouts, generated test tones, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
+Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 
 See [architecture and contract](docs/architecture.md).
 
