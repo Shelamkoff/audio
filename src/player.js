@@ -1,0 +1,332 @@
+import { Playlist, resolveMediaUrl } from './playlist.js';
+import { PlaybackOrder } from './playback-order.js';
+
+/** @typedef {import('./playlist.js').Track} Track */
+/** @typedef {import('./playback-order.js').RepeatMode} RepeatMode */
+/** @typedef {'empty'|'loading'|'ready'|'playing'|'paused'|'ended'|'error'|'destroyed'} PlaybackStatus */
+/** @typedef {Readonly<{start:number,end:number}>} TimeRange */
+/** @typedef {Readonly<{code:'aborted'|'network'|'decode'|'unsupported'|'not-allowed'|'unknown',message:string,recoverable:boolean}>} PlaybackFailure */
+/** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
+/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
+/** @typedef {(state:PlayerState)=>void} Listener */
+/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void}} Attempt */
+
+const mediaEvents = ['loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','timeupdate','progress','seeking','seeked','volumechange','ratechange','emptied'];
+/** @type {readonly TimeRange[]} */
+const emptyRanges = Object.freeze([]);
+/** @param {string} name @param {string} message */
+const failure = (name, message) => new DOMException(message, name);
+const aborted = () => failure('AbortError', 'Playback request was superseded');
+/** @param {unknown} value @param {number} min @param {number} max @param {string} name @returns {asserts value is number} */
+function numberIn(value, min, max, name) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw new TypeError('Invalid ' + name);
+}
+/** @param {unknown} value @param {string} name @returns {asserts value is boolean} */
+function boolean(value, name) { if (typeof value !== 'boolean') throw new TypeError('Invalid ' + name); }
+/** @param {unknown} value @returns {asserts value is RepeatMode} */
+function repeatMode(value) { if (value !== 'off' && value !== 'one' && value !== 'all') throw new TypeError('Invalid repeat mode'); }
+/** @param {Playlist} playlist @param {string} base */
+function sources(playlist, base) {
+  if (!(playlist instanceof Playlist)) throw new TypeError('Expected a Playlist');
+  const urls = new Map();
+  for (const track of playlist) {
+    urls.set(track.id, resolveMediaUrl(track.src, base));
+    if (track.artwork !== undefined) resolveMediaUrl(track.artwork, base);
+  }
+  return urls;
+}
+/** @param {TimeRanges} native @param {readonly TimeRange[]} previous */
+function readRanges(native, previous) {
+  /** @type {TimeRange[]} */
+  const next = [];
+  for (let i = 0; i < native.length; i++) {
+    const start = native.start(i), end = native.end(i);
+    if (Number.isFinite(start) && Number.isFinite(end) && start <= end) next.push(Object.freeze({ start, end }));
+  }
+  if (previous.length === next.length && next.every((r,i) => r.start === previous[i]?.start && r.end === previous[i]?.end)) return previous;
+  return next.length ? Object.freeze(next) : emptyRanges;
+}
+/** @param {number} code @returns {PlaybackFailure} */
+function nativeFailure(code) {
+  switch (code) {
+    case 1: return Object.freeze({code:'aborted',message:'Audio loading was aborted',recoverable:true});
+    case 2: return Object.freeze({code:'network',message:'Audio network error',recoverable:true});
+    case 3: return Object.freeze({code:'decode',message:'Audio decoding failed',recoverable:false});
+    case 4: return Object.freeze({code:'unsupported',message:'Audio source is unsupported',recoverable:false});
+    default: return Object.freeze({code:'unknown',message:'Audio playback failed',recoverable:true});
+  }
+}
+/** @param {PlaybackFailure} error */
+function asException(error) {
+  const names = {aborted:'AbortError',network:'NetworkError',decode:'EncodingError',unsupported:'NotSupportedError','not-allowed':'NotAllowedError',unknown:'OperationError'};
+  return failure(names[error.code], error.message);
+}
+/** @param {unknown} error @returns {PlaybackFailure} */
+function playFailure(error) {
+  const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+  if (name === 'NotAllowedError') return Object.freeze({code:'not-allowed',message:'Playback requires permission or a user gesture',recoverable:true});
+  if (name === 'NotSupportedError') return nativeFailure(4);
+  if (name === 'AbortError') return nativeFailure(1);
+  return nativeFailure(0);
+}
+
+/** Internal controller construction; consumers use createAudioPlayer. */
+export class AudioPlayer {
+  /** @type {HTMLAudioElement|null} */ #media;
+  /** @type {()=>string} */ #base;
+  /** @type {Playlist} */ #playlist;
+  /** @type {Map<string,string>} */ #urls;
+  /** @type {PlaybackOrder} */ #order;
+  /** @type {string|null} */ #selected = null;
+  /** @type {RepeatMode} */ #repeat;
+  /** @type {PlaybackStatus} */ #status = 'empty';
+  /** @type {PlaybackFailure|null} */ #error = null;
+  /** @type {Attempt|null} */ #pending = null;
+  #intent = false;
+  #buffering = false;
+  /** @type {PlayerState|null} */ #snapshot = null;
+  /** @type {Map<object,Listener>} */ #listeners = new Map();
+  /** @type {PlayerState[]} */ #notifications = [];
+  #notifying = false;
+  /** @type {((error:unknown)=>void)|undefined} */ #onListenerError;
+  #handleEvent = (/** @type {Event} */ event) => this.#onMedia(event.type);
+
+  /** @param {HTMLAudioElement} media @param {()=>string} base @param {AudioPlayerOptions} [options] */
+  constructor(media, base, options = {}) {
+    const {playlist = new Playlist(), preload = 'metadata', volume = 1, muted = false, playbackRate = 1, repeat = 'off', shuffle = false, onListenerError} = options;
+    if (!['none','metadata','auto'].includes(preload)) throw new TypeError('Invalid preload');
+    numberIn(volume, 0, 1, 'volume'); boolean(muted, 'muted'); numberIn(playbackRate, .5, 2, 'playback rate'); repeatMode(repeat); boolean(shuffle, 'shuffle');
+    if (onListenerError !== undefined && typeof onListenerError !== 'function') throw new TypeError('Invalid listener error handler');
+    this.#urls = sources(playlist, base());
+    this.#media = media; this.#base = base; this.#playlist = playlist; this.#repeat = repeat; this.#onListenerError = onListenerError;
+    this.#order = new PlaybackOrder(playlist.tracks.map(t => t.id));
+    this.#selected = playlist.at(0)?.id ?? null;
+    this.#order.setShuffle(shuffle, this.#selected);
+    media.preload = preload; media.loop = false;
+    this.#setVolume(volume); media.muted = muted; this.#setRate(playbackRate);
+    this.#load(this.#selected);
+    for (const event of mediaEvents) media.addEventListener(event, this.#handleEvent);
+    this.#emit();
+  }
+
+  /** @returns {HTMLAudioElement} */
+  #audio() { if (this.#media === null) throw failure('InvalidStateError','Player is destroyed'); return this.#media; }
+  /** @returns {PlayerState} */
+  get state() { if (!this.#snapshot) throw new Error('Uninitialized player'); return this.#snapshot; }
+
+  /** @param {Listener} listener @returns {()=>void} */
+  subscribe(listener) {
+    this.#audio();
+    if (typeof listener !== 'function') throw new TypeError('Expected a listener');
+    const key = {};
+    this.#listeners.set(key, listener);
+    return () => { this.#listeners.delete(key); };
+  }
+
+  #emit() {
+    const previous = this.#snapshot;
+    const media = this.#media;
+    const track = this.#selected === null ? null : this.#playlist.get(this.#selected);
+    const active = media !== null && track !== null;
+    const duration = active ? media.duration : NaN;
+    /** @type {PlayerState} */
+    const next = Object.freeze({
+      playlist:this.#playlist,currentTrack:track,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
+      currentTime:active && Number.isFinite(media.currentTime) ? Math.max(0,media.currentTime) : 0,
+      duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
+      buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
+      seekable:active ? readRanges(media.seekable,previous?.seekable ?? emptyRanges) : emptyRanges,
+      buffering:this.#buffering,seeking:active && media.seeking,playPending:this.#pending !== null,
+      volume:media?.volume ?? previous?.volume ?? 1,muted:media?.muted ?? previous?.muted ?? false,playbackRate:media?.playbackRate ?? previous?.playbackRate ?? 1,
+      repeat:this.#repeat,shuffle:this.#order.shuffle,canNext:this.#order.adjacent(this.#selected,1,this.#repeat) !== null,canPrevious:this.#order.adjacent(this.#selected,-1,this.#repeat) !== null,error:this.#error
+    });
+    if (previous && Object.keys(next).every(key => { const k = /** @type {keyof PlayerState} */ (key); return next[k] === previous[k]; })) return;
+    this.#snapshot = next;
+    this.#notifications.push(next);
+    if (this.#notifying) return;
+    this.#notifying = true;
+    try {
+      while (this.#notifications.length) {
+        const state = this.#notifications.shift();
+        if (!state) continue;
+        for (const [key, listener] of [...this.#listeners]) {
+          if (!this.#listeners.has(key)) continue;
+          try { listener(state); } catch (error) { try { this.#onListenerError?.(error); } catch { /* isolate */ } }
+        }
+        if (state.status === 'destroyed') { this.#listeners.clear(); this.#onListenerError = undefined; }
+      }
+    } finally { this.#notifying = false; }
+  }
+
+  #cancel() {
+    const pending = this.#pending;
+    this.#pending = null; this.#intent = false; this.#buffering = false;
+    pending?.reject(aborted());
+  }
+
+  /** @param {string|null} id */
+  #load(id) {
+    const media = this.#audio();
+    this.#cancel(); media.pause();
+    this.#selected = id; this.#error = null;
+    this.#status = id === null ? 'empty' : 'loading';
+    const url = id === null ? undefined : this.#urls.get(id);
+    if (url === undefined) media.removeAttribute('src'); else media.src = url;
+    media.load();
+  }
+
+  /** @param {Playlist} playlist */
+  setPlaylist(playlist) {
+    this.#audio(); const urls = sources(playlist,this.#base());
+    const id = this.#selected;
+    const retained = id !== null && urls.has(id) && urls.get(id) === this.#urls.get(id);
+    const selected = retained ? id : playlist.at(0)?.id ?? null;
+    this.#order.replace(playlist.tracks.map(t=>t.id),selected,retained);
+    this.#playlist = playlist; this.#urls = urls;
+    if (!retained && (id !== null || selected !== null)) this.#load(selected);
+    this.#emit();
+  }
+  /** @param {string} id */
+  #select(id) {
+    this.#audio();
+    if (!this.#playlist.get(id)) throw new RangeError('Track ID is not in the playlist');
+    if (id !== this.#selected) this.#load(id);
+  }
+  /** @param {string} id */
+  select(id) { this.#select(id); this.#emit(); }
+
+  /** @param {string} [id] @returns {Promise<void>} */
+  play(id) {
+    try {
+      this.#audio(); if (id !== undefined) this.#select(id);
+      if (this.#selected === null) throw failure('InvalidStateError','Playlist is empty');
+      return this.#start();
+    } catch (error) { return Promise.reject(error); }
+  }
+
+  /** @returns {Promise<void>} */
+  #start() {
+    if (this.#pending) return this.#pending.promise;
+    const media = this.#audio();
+    if (this.#status === 'error') this.#load(this.#selected);
+    this.#error = null; this.#intent = true;
+    /** @type {()=>void} */ let resolve = () => {};
+    /** @type {(reason:unknown)=>void} */ let reject = () => {};
+    /** @type {Promise<void>} */ const promise = new Promise((ok,fail) => {resolve=ok;reject=fail;});
+    const attempt = {promise,resolve,reject}; this.#pending = attempt;
+    try { Promise.resolve(media.play()).then(() => this.#settle(attempt), error => this.#settle(attempt,playFailure(error))); }
+    catch (error) { this.#settle(attempt,playFailure(error)); }
+    this.#emit(); return promise;
+  }
+
+  /** @param {Attempt} attempt @param {PlaybackFailure} [error] */
+  #settle(attempt,error) {
+    if (this.#pending !== attempt || !this.#media) return;
+    this.#pending = null;
+    if (error || this.#media.paused) {
+      const reason = error ?? nativeFailure(1);
+      this.#intent = false; this.#buffering = false; this.#error = reason;
+      this.#status = reason.code === 'unsupported' ? 'error' : this.#media.readyState >= 1 ? 'paused' : 'loading';
+      attempt.reject(asException(reason));
+    } else { this.#status = 'playing'; this.#buffering = false; attempt.resolve(); }
+    this.#emit();
+  }
+
+  pause() {
+    const media = this.#audio(); if (this.#selected === null) return;
+    this.#cancel(); media.pause();
+    if (this.#status !== 'error' && this.#status !== 'ended') this.#status = 'paused';
+    this.#emit();
+  }
+  stop() {
+    const media = this.#audio(); if (this.#selected === null) return;
+    this.#cancel(); media.pause();
+    if (media.seekable.length > 0) { media.currentTime = media.seekable.start(0); this.#status = 'paused'; }
+    else this.#load(this.#selected);
+    this.#emit();
+  }
+  /** @param {number} seconds */
+  seek(seconds) {
+    const media = this.#audio(); numberIn(seconds,0,Number.MAX_VALUE,'seek time');
+    if (this.#selected === null || media.seekable.length === 0) throw failure('InvalidStateError','Audio is not seekable');
+    let target = media.seekable.start(0), distance = Infinity;
+    for (let i=0;i<media.seekable.length;i++) {
+      const point = Math.max(media.seekable.start(i),Math.min(seconds,media.seekable.end(i)));
+      const diff = Math.abs(seconds-point);
+      if (diff < distance) { target=point; distance=diff; }
+    }
+    media.currentTime=target;
+    if (this.#status==='ended' && !media.ended) this.#status='paused';
+    this.#emit();
+  }
+  /** @param {1|-1} direction @returns {Promise<boolean>} */
+  async #navigate(direction) {
+    this.#audio(); const id = this.#order.adjacent(this.#selected,direction,this.#repeat);
+    if (id === null) return false;
+    const resume = this.#intent; this.#load(id);
+    if (resume) await this.#start(); else this.#emit();
+    return true;
+  }
+  next() { return this.#navigate(1); }
+  previous() { return this.#navigate(-1); }
+  /** @param {RepeatMode} mode */
+  setRepeat(mode) { this.#audio(); repeatMode(mode); this.#repeat=mode; this.#emit(); }
+  /** @param {boolean} enabled */
+  setShuffle(enabled) { this.#audio(); boolean(enabled,'shuffle'); this.#order.setShuffle(enabled,this.#selected); this.#emit(); }
+  /** @param {number} value */
+  #setVolume(value) {
+    const media=this.#audio(); numberIn(value,0,1,'volume');
+    try { media.volume=value; } catch { throw failure('NotSupportedError','Volume cannot be changed'); }
+    if (media.volume !== value) throw failure('NotSupportedError','Volume cannot be changed');
+  }
+  /** @param {number} value */
+  setVolume(value) { this.#setVolume(value); this.#emit(); }
+  /** @param {boolean} value */
+  setMuted(value) { const media=this.#audio(); boolean(value,'muted'); media.muted=value; this.#emit(); }
+  /** @param {number} value */
+  #setRate(value) {
+    const media=this.#audio(); numberIn(value,.5,2,'playback rate');
+    const before=media.playbackRate, defaultBefore=media.defaultPlaybackRate;
+    try { media.defaultPlaybackRate=value; media.playbackRate=value; if(media.playbackRate !== value || media.defaultPlaybackRate !== value) throw new Error(); }
+    catch { try { media.defaultPlaybackRate=defaultBefore; media.playbackRate=before; } catch { /* native limitation */ } throw failure('NotSupportedError','Playback rate cannot be changed'); }
+  }
+  /** @param {number} value */
+  setPlaybackRate(value) { this.#setRate(value); this.#emit(); }
+
+  /** @param {string} type */
+  #onMedia(type) {
+    const media=this.#media;
+    if (!media || this.#selected === null) return;
+    if (type === 'error' && media.error) {
+      const pending=this.#pending; this.#pending=null; this.#intent=false; this.#buffering=false;
+      this.#error=nativeFailure(media.error.code); this.#status='error'; pending?.reject(asException(this.#error));
+    } else if (type === 'ended' && media.ended && this.#intent) {
+      this.#intent=false; this.#buffering=false;
+      const next=this.#order.afterEnd(this.#selected,this.#repeat);
+      if (next !== null) { this.#load(next); void this.#start().catch(()=>{}); return; }
+      this.#cancel(); this.#status='ended';
+    } else if (type==='playing' && this.#intent && !media.paused && !media.ended) {
+      this.#status='playing'; this.#buffering=false;
+    } else if (type==='waiting' && this.#intent && !media.paused && media.readyState<3) this.#buffering=true;
+    else if (type==='canplay' && media.readyState>=3) this.#buffering=false;
+    else if (type==='pause' && media.paused && !media.ended && !this.#pending && this.#status==='playing') { this.#intent=false; this.#buffering=false; this.#status='paused'; }
+    if (this.#status==='loading' && media.readyState>=1) this.#status='ready';
+    this.#emit();
+  }
+
+  destroy() {
+    const media=this.#media; if (!media) return;
+    this.#cancel();
+    for (const event of mediaEvents) media.removeEventListener(event,this.#handleEvent);
+    media.pause(); media.removeAttribute('src'); media.load();
+    this.#media=null; this.#playlist=new Playlist(); this.#urls.clear(); this.#selected=null;
+    this.#order.replace([],null,false); this.#status='destroyed'; this.#error=null;
+    this.#base=()=>''; this.#emit();
+  }
+}
+
+/** @param {AudioPlayerOptions} [options] @returns {AudioPlayer} */
+export function createAudioPlayer(options) {
+  if (typeof document === 'undefined') throw failure('NotSupportedError','Audio playback requires a browser document');
+  return new AudioPlayer(document.createElement('audio'),()=>document.baseURI,options);
+}
