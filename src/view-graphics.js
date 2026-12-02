@@ -51,9 +51,13 @@ export function createTimelineGraphic(doc) {
   /** @type {readonly number[]|undefined} */ let current;
   /** @param {readonly number[]|undefined} peaks @param {number} fraction */
   function update(peaks,fraction) {
-    element.hidden=peaks===undefined;
-    if (peaks!==current) {
-      current=peaks;
+    const hidden=peaks===undefined;
+    if(element.hidden!==hidden)element.hidden=hidden;
+    // Metadata edits can produce a new immutable array with identical peaks.
+    // Preserve the rendered geometry when the sample values have not changed.
+    const changed=peaks!==current && (peaks===undefined||current===undefined||peaks.length!==current.length||peaks.some((peak,i)=>peak!==current?.[i]));
+    current=peaks;
+    if (changed) {
       base.replaceChildren();
       if (peaks) {
         const count=Math.min(80,peaks.length);
@@ -72,8 +76,9 @@ export function createTimelineGraphic(doc) {
       playedLayer.replaceChildren(clone);
     }
     const percent=Math.max(0,Math.min(1,fraction))*100;
-    element.style.setProperty('--_audio-progress',percent+'%');
-    cursor.hidden=percent===0;
+    const position=percent+'%';
+    if(element.style.getPropertyValue('--_audio-progress')!==position)element.style.setProperty('--_audio-progress',position);
+    if(cursor.hidden!==(percent===0))cursor.hidden=percent===0;
   }
   return {element,update};
 }

@@ -145,9 +145,19 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const old=detachGesture();
     if(old)run(()=>commit?old.session.commit():old.session.cancel());
   }
+  /** @param {HTMLElement} node @param {string} value */
+  function setText(node,value) { if(node.textContent!==value)node.textContent=value; }
+  /** @param {HTMLElement} node @param {string} name @param {string} value */
+  function setAttribute(node,name,value) { if(node.getAttribute(name)!==value)node.setAttribute(name,value); }
+  /** @param {HTMLElement} node @param {boolean} value */
+  function setHidden(node,value) { if(node.hidden!==value)node.hidden=value; }
+  /** @param {HTMLButtonElement|HTMLInputElement} node @param {boolean} value */
+  function setDisabled(node,value) { if(node.disabled!==value)node.disabled=value; }
+  /** @param {HTMLElement} node @param {string} name @param {string} value */
+  function setStyle(node,name,value) { if(node.style.getPropertyValue(name)!==value)node.style.setProperty(name,value); }
   /** @param {HTMLElement} input @param {number} fraction */
   function fillRange(input,fraction) {
-    input.style.setProperty('--_audio-range-value',Math.max(0,Math.min(1,fraction))*100+'%');
+    setStyle(input,'--_audio-range-value',Math.max(0,Math.min(1,fraction))*100+'%');
   }
   /** @param {unknown} error */
   function onError(error) {
@@ -164,8 +174,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   function updateStatus(state) {
     const errors={aborted:text.errorAborted,network:text.errorNetwork,decode:text.errorDecode,unsupported:text.errorUnsupported,'not-allowed':text.errorNotAllowed,unknown:text.errorUnknown};
     const message=state.error ? errors[state.error.code] : localError || (state.buffering ? text.buffering : state.status==='loading' ? text.loading : '');
-    if (status.textContent!==message) status.textContent=message;
-    status.hidden=message==='';
+    setText(status,message);setHidden(status,message==='');
   }
   function treeFocus() {
     const tree=list.getRootNode();
@@ -195,7 +204,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
       const name=track.title||text.untitled, artist=track.artist||'';
       if (row.name.textContent!==name) row.name.textContent=name;
       if (row.author.textContent!==artist) row.author.textContent=artist;
-      row.author.hidden=!artist;
+      setHidden(row.author,!artist);
       row.label=artist?name+' — '+artist:name;
       const current=state.currentTrack?.id===track.id;
       syncRow(track.id,current,current&&(state.status==='playing'||state.playPending),state.duration);
@@ -226,7 +235,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     setControlIcon(row.icon,playing?'pause':'play');
     const label=(playing?text.pause:text.play)+': '+row.label;
     if(row.button.getAttribute('aria-label')!==label)row.button.setAttribute('aria-label',label);
-    row.time.hidden=!current||seconds===null;
+    setHidden(row.time,!current||seconds===null);
     const value=current&&seconds!==null?formatTime(seconds):'';
     if(row.time.textContent!==value)row.time.textContent=value;
   }
@@ -237,41 +246,48 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const track=state.currentTrack, destroyed=state.status==='destroyed', available=track!==null && !destroyed;
     const playing=state.status==='playing'||state.playPending;
     if (previousState?.currentTrack!==track || previousState===null) {
-      title.textContent=track ? track.title || text.untitled : text.empty;
-      artist.textContent=track ? [track.artist,track.album].filter(Boolean).join(' · ') : '';
-      artist.hidden=!artist.textContent;
+      setText(title,track ? track.title || text.untitled : text.empty);
+      setText(artist,track ? [track.artist,track.album].filter(Boolean).join(' · ') : '');
+      setHidden(artist,!artist.textContent);
       let url=null;
       if (showArtwork && track?.artwork) { try {url=resolveMediaUrl(track.artwork,doc.baseURI);} catch { /* invalid for this document */ } }
       if (url!==artworkUrl) { artworkUrl=url; artwork.hidden=url===null; if (url===null) artwork.removeAttribute('src'); else artwork.src=url; }
     }
-    updateIcon(play,playing?text.pause:text.play,playing?'pause':'play'); play.disabled=!available;
-    more.disabled=destroyed;
-    previous.disabled=!state.canPrevious||destroyed; next.disabled=!state.canNext||destroyed;
+    updateIcon(play,playing?text.pause:text.play,playing?'pause':'play'); setDisabled(play,!available);
+    setDisabled(more,destroyed);
+    setDisabled(previous,!state.canPrevious||destroyed);setDisabled(next,!state.canNext||destroyed);
     const range=state.seekable.length===1 ? state.seekable[0] : undefined;
     const canSeek=available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error';
     if(gesture && !canSeek)finishGesture(false);
     if(disposed)return;
     const waveform=track?.waveform;
     const useWave=timelineMode==='waveform' && waveform!==undefined && canSeek && range!==undefined && state.duration!==null && state.duration>0 && range.start===0 && range.end>=state.duration;
-    seekArea.dataset.timeline=useWave?'waveform':'progress';
-    progressRail.hidden=useWave;
+    setAttribute(seekArea,'data-timeline',useWave?'waveform':'progress');
+    setHidden(progressRail,useWave);
     const position=state.scrubTime??state.currentTime;
     graphic.update(useWave?waveform:undefined,useWave&&state.duration?position/state.duration:0);
-    seek.disabled=!canSeek;
-    if (canSeek && range) {const end=useWave&&state.duration!==null?state.duration:range.end;seek.min=String(range.start);seek.max=String(end);seek.value=String(Math.max(range.start,Math.min(position,end)));fillRange(seekArea,(seek.valueAsNumber-range.start)/(end-range.start));}
-    else {seek.min='0';seek.max='1';seek.value='0';fillRange(seekArea,0);}
-    elapsed.textContent=formatTime(position); duration.textContent=state.isLive?text.live:formatTime(state.duration);
-    seek.setAttribute('aria-valuetext',elapsed.textContent+' / '+duration.textContent);
-    progress.max=state.duration!==null&&state.duration>0?state.duration:1;
-    progress.value=Math.min(progress.max,state.buffered.reduce((sum,r)=>sum+Math.max(0,r.end-r.start),0));
-    progress.hidden=useWave||state.duration===null||state.duration<=0||progress.value>=progress.max;
+    setDisabled(seek,!canSeek);
+    const minimum=canSeek&&range?range.start:0;
+    const maximum=canSeek&&range?(useWave&&state.duration!==null?state.duration:range.end):1;
+    const seekValue=canSeek?Math.max(minimum,Math.min(position,maximum)):0;
+    setAttribute(seek,'min',String(minimum));setAttribute(seek,'max',String(maximum));
+    if(seek.valueAsNumber!==seekValue)seek.value=String(seekValue);
+    fillRange(seekArea,(seek.valueAsNumber-minimum)/(maximum-minimum));
+    const currentText=formatTime(position),durationText=state.isLive?text.live:formatTime(state.duration);
+    setText(elapsed,currentText);setText(duration,durationText);
+    setAttribute(seek,'aria-valuetext',currentText+' / '+durationText);
+    const bufferMax=state.duration!==null&&state.duration>0?state.duration:1;
+    if(progress.max!==bufferMax)progress.max=bufferMax;
+    const bufferValue=Math.min(bufferMax,state.buffered.reduce((sum,r)=>sum+Math.max(0,r.end-r.start),0));
+    if(progress.value!==bufferValue)progress.value=bufferValue;
+    setHidden(progress,useWave||state.duration===null||state.duration<=0||bufferValue>=bufferMax);
     let bufferEnd=range?.start??0;
     if(canSeek && range)for(const buffered of state.buffered){if(buffered.start>bufferEnd)break;bufferEnd=Math.max(bufferEnd,buffered.end);}
-    const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(Number(seek.max)-range.start))):0;
-    seekArea.style.setProperty('--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
-    shuffle.disabled=destroyed; shuffle.setAttribute('aria-pressed',String(state.shuffle));
-    const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]); repeat.dataset.active=String(state.repeat!=='off'); repeat.disabled=destroyed;
-    setControlIcon(mute,state.muted?'muted':'volume'); mute.title=state.muted?text.unmute:text.mute; mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);fillRange(volume,state.volume);
+    const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(maximum-range.start))):0;
+    setStyle(seekArea,'--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
+    setDisabled(shuffle,destroyed);setAttribute(shuffle,'aria-pressed',String(state.shuffle));
+    const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]);setAttribute(repeat,'data-active',String(state.repeat!=='off'));setDisabled(repeat,destroyed);
+    setControlIcon(mute,state.muted?'muted':'volume');setAttribute(mute,'title',state.muted?text.unmute:text.mute);setAttribute(mute,'aria-pressed',String(state.muted));setDisabled(mute,destroyed);setDisabled(volume,destroyed);if(volume.valueAsNumber!==state.volume)volume.value=String(state.volume);fillRange(volume,state.volume);
     if(previousState?.playbackRate!==state.playbackRate || (previousState?.status==='destroyed')!==destroyed) {
       const value=String(state.playbackRate);
       rate.update(rates.includes(state.playbackRate)?rateOptions:[...rateOptions,{value,label:value+'×'}].sort((a,b)=>Number(a.value)-Number(b.value)),value,destroyed);

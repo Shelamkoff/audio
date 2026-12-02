@@ -45,3 +45,7 @@ References: [WAI-ARIA APG select-only combobox](https://www.w3.org/WAI/ARIA/apg/
 ## Embedded view lifecycle
 
 Playlist focus restoration uses the owning document or ShadowRoot, including closed shadow roots. Removing a focused row moves focus to the selected surviving row, or to the playback speed control if the playlist is empty. Restoration never overrides an explicit focus change by the host. A scrub handle returned after a synchronous notification may already have lost its owner or focus; such a gesture is canceled, preserving the original play intent. `test/browser/view_lifecycle.py` exercises these cases using real browser focus, native audio, pointer and keyboard events and multiple views. The scenario uses minimal fixture geometry, not a visual regression baseline.
+
+## Rendering stability during preview
+
+Unchanged text, attributes, input values and style properties are not reassigned on each snapshot. A 100-step preview within one displayed second changes only the waveform and seek position styles (at most 200 mutation records, with no static control/text changes). Equivalent waveform samples preserve both SVG layers even when a metadata edit produces a new array; changed samples replace the geometry. The lifecycle scenario checks actual mutation records and node identity, not browser frame time.

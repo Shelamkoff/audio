@@ -143,7 +143,37 @@ with sync_playwright() as playwright:
     page.keyboard.up('ArrowRight')
     assert page.evaluate('player.state.scrubTime===null && player.state.currentTime===current')
     assert page.evaluate("Number(secondHolder.querySelector('.audio-player__seek').value)===current")
-    page.evaluate('second.destroy();player.destroy();URL.revokeObjectURL(src)')
+    page.evaluate('second.destroy()')
+    reset()
+    # Within one displayed second, drag updates should change only the two
+    # painted position styles, not rewrite static text, controls or SVG nodes.
+    records=page.evaluate('''()=>{
+      const observer=new MutationObserver(()=>{});observer.observe(root,{attributes:true,childList:true,subtree:true});
+      const session=player.beginScrub();session.preview(5);observer.takeRecords();
+      for(let i=1;i<=100;i++)session.preview(5+i*.009);
+      const records=observer.takeRecords();observer.disconnect();
+      const position=Number(seek.value);const percent=parseFloat(root.querySelector('.audio-player__waveform').style.getPropertyValue('--_audio-progress'));
+      session.cancel();
+      return {total:records.length,static:records.filter(r=>r.attributeName!=='style'||!r.target.matches('.audio-player__waveform,.audio-player__seek-area')).length,position,percent};
+    }''')
+    assert records['static']==0 and records['total']<=200, records
+    assert abs(records['position']-5.9)<.001 and abs(records['percent']-5.9/30*100)<.001, records
+    assert page.evaluate('player.state.scrubTime===null')
+    # Metadata-only edits retain the existing graphic, but changed samples
+    # really replace it. A metadata edit must still update its text and row.
+    assert page.evaluate('''()=>{
+      const bar=root.querySelector('.audio-player__waveform > svg rect'),trackRow=row('a');
+      player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,title:'Updated'}));
+      return bar===root.querySelector('.audio-player__waveform > svg rect')&&row('a')===trackRow&&root.querySelector('.audio-player__title').textContent==='Updated';
+    }'''), 'unchanged waveform rebuilt'
+    assert page.evaluate('''()=>{
+      const bar=root.querySelector('.audio-player__waveform > svg rect');
+      player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,waveform:[.8,.2]}));
+      const next=root.querySelector('.audio-player__waveform > svg rect');
+      return bar!==next&&Math.abs(Number(next.getAttribute('height'))-75.2)<.01;
+    }'''), 'changed waveform not rendered'
+    print('PASS: stable DOM during 100 previews:',records)
+    page.evaluate('player.destroy();URL.revokeObjectURL(src)')
     assert not errors, errors
     print('PASS: closed-shadow focus, empty fallback, reentrant scrub cancellation, detached gesture and teardown')
     browser.close()
