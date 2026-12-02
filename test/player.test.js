@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AudioPlayer } from '../src/player.js';
+import { createAudioPlayer } from '../src/index.js';
 import { Playlist } from '../src/playlist.js';
 
 const list = (...ids) => new Playlist(ids.map(id => ({ id, src: "/" + id + ".wav" })));
@@ -310,4 +311,164 @@ test('repeat of a nonseekable source still reloads it', async () => {
   assert.equal(media.loads, loads + 1);
   media.plays.at(-1).resolve(); await flush();
   player.destroy();
+});
+
+test('native playback events reconcile buffering and an externally paused player', async () => {
+  const {player,media}=setup();
+  media.ready();
+  const pending=player.play();
+  media.fire('playing');
+  assert.equal(player.state.status,'playing');
+  assert.equal(player.state.playPending,true);
+  media.plays[0].resolve();await pending;
+  media.readyState=2;media.fire('waiting');
+  assert.equal(player.state.buffering,true);
+  media.fire('canplay'); // stale event; actual readiness is still insufficient
+  assert.equal(player.state.buffering,true);
+  media.readyState=3;media.fire('canplay');
+  assert.equal(player.state.buffering,false);
+  media.fire('waiting'); // adequate readiness must not mark buffering
+  assert.equal(player.state.buffering,false);
+  media.readyState=2;media.fire('waiting');
+  assert.equal(player.state.buffering,true);
+  media.pause();media.fire('pause');
+  assert.equal(player.state.status,'paused');
+  assert.equal(player.state.buffering,false);
+  media.fire('playing');media.fire('waiting');
+  assert.equal(player.state.status,'paused');
+  assert.equal(player.state.buffering,false);
+  const next=player.next();
+  assert.equal(media.plays.length,1);
+  assert.equal(await next,true);
+  assert.equal(player.state.currentTrack.id,'b');
+  player.destroy();
+});
+
+test('native errors preserve their classification and recovery contract', async () => {
+  const cases=[
+    [1,'aborted','AbortError',true],
+    [2,'network','NetworkError',true],
+    [3,'decode','EncodingError',false],
+    [4,'unsupported','NotSupportedError',false]
+  ];
+  for(const [code,kind,name,recoverable] of cases) {
+    const {player,media}=setup();
+    const pending=player.play();
+    media.error={code};media.pause();media.fire('error');
+    await assert.rejects(pending,{name});
+    assert.equal(player.state.status,'error');
+    assert.deepEqual({code:player.state.error.code,recoverable:player.state.error.recoverable},{code:kind,recoverable});
+    assert.equal(player.state.playPending,false);
+    assert.equal(player.state.buffering,false);
+    media.plays[0].reject(new DOMException('late','AbortError'));await flush();
+    assert.equal(player.state.error.code,kind);
+    player.destroy();
+  }
+});
+
+test('synchronous play rejection and unexpected promise rejection settle without stale intent', async () => {
+  const {player,media}=setup();
+  const original=media.play.bind(media);
+  media.play=()=>{throw new DOMException('blocked','NotAllowedError');};
+  await assert.rejects(player.play(),{name:'NotAllowedError'});
+  assert.equal(player.state.status,'loading');
+  assert.equal(player.state.playPending,false);
+  media.ready();media.play=original;
+  const pending=player.play();media.pause();media.plays[0].reject('unknown native rejection');
+  await assert.rejects(pending,{name:'OperationError'});
+  assert.equal(player.state.error.code,'unknown');
+  assert.equal(player.state.status,'paused');
+  assert.equal(player.state.playPending,false);
+  await player.next();
+  assert.equal(media.plays.length,1);
+  assert.equal(player.state.currentTrack.id,'b');
+  player.destroy();
+});
+
+test('native play resolution after an unsolicited pause must not report playing', async () => {
+  const {player,media}=setup();media.ready();
+  const pending=player.play();media.pause();media.plays[0].resolve();
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.equal(player.state.status,'paused');
+  assert.equal(player.state.error.code,'aborted');
+  assert.equal(player.state.playPending,false);
+  player.destroy();
+});
+
+test('rejected native volume and rate changes keep the observable settings accurate', () => {
+  const {player,media}=setup();
+  player.setVolume(.6);player.setPlaybackRate(1.25);
+  Object.defineProperty(media,'volume',{get:()=>.6,set:()=>{throw Error('volume unavailable');}});
+  assert.throws(()=>player.setVolume(.8),{name:'NotSupportedError'});
+  assert.equal(player.state.volume,.6);
+  let rate=1.25;
+  Object.defineProperty(media,'playbackRate',{get:()=>rate,set:value=>{rate=value===1.5?1.4:value;}});
+  assert.throws(()=>player.setPlaybackRate(1.5),{name:'NotSupportedError'});
+  assert.equal(media.defaultPlaybackRate,1.25);
+  assert.equal(media.playbackRate,1.25);
+  assert.equal(player.state.playbackRate,1.25);
+  player.select('b');
+  assert.equal(player.state.playbackRate,1.25);
+  player.destroy();
+});
+
+test('empty playlist transport is inert and replacing an active playlist aborts its pending play', async () => {
+  const {player,media}=setup();
+  const pending=player.play();
+  player.setPlaylist(new Playlist());
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.equal(player.state.status,'empty');
+  assert.equal(player.state.currentTrack,null);
+  assert.equal(player.state.currentIndex,-1);
+  assert.equal(player.state.duration,null);
+  assert.equal(media.src,'');
+  const state=player.state,loads=media.loads;
+  player.pause();player.stop();media.fire('ended');media.fire('loadedmetadata');
+  assert.equal(await player.next(),false);assert.equal(await player.previous(),false);
+  assert.equal(player.state,state);assert.equal(media.loads,loads);
+  media.plays[0].resolve();await flush();
+  assert.equal(player.state,state);
+  player.destroy();
+});
+
+test('invalid public controller inputs are rejected without changing the active snapshot', async () => {
+  const {player,media}=setup();media.ready();
+  const state=player.state;
+  for(const action of [()=>player.subscribe(null),()=>player.setPlaylist([]),()=>player.setMuted(1),()=>player.setPlaybackRate(.49),()=>player.seek(-1)])assert.throws(action,TypeError);
+  assert.throws(()=>player.select('missing'),RangeError);
+  await assert.rejects(player.play('missing'),RangeError);
+  assert.equal(player.state,state);
+  assert.equal(media.plays.length,0);
+  for(const options of [{preload:'invalid'},{onListenerError:1},{playlist:[]}])assert.throws(()=>setup(undefined,options),TypeError);
+  player.destroy();
+});
+
+test('a failing listener error handler does not interrupt notification delivery', () => {
+  const observed=[];
+  const {player}=setup(undefined,{onListenerError:()=>{throw Error('reporter failed');}});
+  player.subscribe(()=>{throw Error('listener failed');});
+  player.subscribe(s=>observed.push(s.volume));
+  player.setVolume(.3);player.setVolume(.4);
+  assert.deepEqual(observed,[.3,.4]);
+  player.destroy();
+});
+
+test('navigation during scrub preserves the initial playback intent and invalidates the handle', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  const session=player.beginScrub();session.preview(25);
+  const next=player.next();
+  assert.equal(session.active,false);
+  await session.commit();
+  assert.equal(player.state.currentTrack.id,'b');
+  assert.equal(player.state.currentTime,0);
+  assert.equal(media.plays.length,2);
+  media.plays[1].resolve();assert.equal(await next,true);
+  assert.equal(player.state.status,'playing');
+  player.destroy();
+});
+
+
+test('SSR imports are safe and browser-dependent creation fails explicitly without a document', () => {
+  assert.equal(typeof globalThis.document,'undefined');
+  assert.throws(()=>createAudioPlayer(),{name:'NotSupportedError'});
 });

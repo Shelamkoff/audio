@@ -55,3 +55,20 @@ test('PCM validation uses the real typed-array brand and sample length', () => {
   Object.defineProperties(genuine,{[Symbol.toStringTag]:{value:'Other'},length:{value:1}});
   assert.deepEqual(createWaveformPeaks([genuine],2),[.25,.75]);
 });
+
+test('deterministic multichannel PCM fixtures agree with an independent sample-to-bin oracle', () => {
+  let seed=123456789;
+  const random=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%n);
+  for(let trial=0;trial<300;trial++) {
+    const length=1+random(130), bins=1+random(180), count=Math.min(length,bins);
+    const channels=Array.from({length:1+random(4)},()=>Float32Array.from({length},()=> (random(4097)-2048)/1024));
+    const expected=Array(count).fill(0);
+    for(let i=0;i<length;i++) {
+      // Bin boundaries are floor(k * length / count); this inverse maps
+      // each sample to its unique interval, independently of the production loop.
+      const bin=Math.ceil((i+1)*count/length)-1;
+      for(const channel of channels)expected[bin]=Math.max(expected[bin],Math.min(1,Math.abs(channel[i])));
+    }
+    assert.deepEqual(createWaveformPeaks(channels,bins),expected,`fixture ${trial}`);
+  }
+});

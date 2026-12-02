@@ -141,6 +141,7 @@ test('waveform normalization cannot overwrite a reentrant playlist update', asyn
     assert.equal(player.state.currentTrack.id,'b');
     assert.equal(player.state.playlist.length,1);
     assert.equal(player.state.currentTrack.title,'Replacement');
+    assert.equal(player.state.currentTrack.waveform,undefined);
     assert.equal(errors.length,0);
   } finally { dispose(); player.destroy(); }
 });
@@ -158,4 +159,25 @@ test('waveform normalization preserves metadata edited synchronously by the prov
     assert.equal(player.state.currentTrack.title,'Edited');
     assert.deepEqual(player.state.currentTrack.waveform,[.5]);
   } finally { dispose(); player.destroy(); }
+});
+
+test('invalid binding options and waveform limits fail before starting work', async () => {
+  const {player}=setup();
+  for(const options of [null,{}, {load:null},{load:()=>null,onError:1}])assert.throws(()=>bindAudioWaveforms(player,options),TypeError);
+  for(const options of [{bins:513},{bins:1.5},{maxBytes:'16'},{maxSamples:NaN},{maxDuration:0}])await assert.rejects(loadAudioWaveform(new Blob(['x']),options),TypeError);
+  await assert.rejects(loadAudioWaveform({},{}),TypeError);
+  player.destroy();
+});
+
+test('synchronous disposal from a provider abort listener prevents replacement work',async()=>{
+  const {player}=setup();const calls=[];let dispose=()=>{};
+  dispose=bindAudioWaveforms(player,{load:(t,signal)=>{
+    calls.push(t.id);signal.addEventListener('abort',()=>dispose(),{once:true});return new Promise(()=>{});
+  }});
+  try {
+    await tick();player.select('b');await tick();
+    assert.deepEqual(calls,['a']);
+    assert.equal(player.state.currentTrack.id,'b');
+    assert.equal(player.state.currentTrack.waveform,undefined);
+  }finally{dispose();player.destroy();}
 });

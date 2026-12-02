@@ -37,7 +37,7 @@ test('copies every fragmented chunk into the exact-length decoder input',async t
     c.enqueue(expected.slice(offset,offset+size));offset+=size;
   }});
   environment(t,async()=>new Response(body),bytes=>{
-    assert.equal(bytes.byteLength,expected.length);assert.deepEqual(new Uint8Array(bytes),expected);
+    assert.equal(bytes.byteLength,expected.length);assert.equal(Buffer.compare(Buffer.from(bytes),Buffer.from(expected)),0);
   });
   assert.deepEqual(await loadAudioWaveform('https://example.test/a.wav',{maxBytes:expected.length}),[.5]);
   assert.equal(body.locked,false);
@@ -49,4 +49,49 @@ test('stream byte limit is enforced before decoding even after capacity growth',
   environment(t,async()=>new Response(body),()=>assert.fail('oversized input must not decode'));
   await assert.rejects(loadAudioWaveform('https://example.test/a.wav',{maxBytes:10000}),RangeError);
   assert.equal(canceled,1);assert.equal(body.locked,false);assert.ok(count<=4);
+});
+
+test('partial responses and missing bodies reject before decoding and cancel unused streams', async t=>{
+  let canceled=0;
+  const body=new ReadableStream({start(c){c.enqueue(Uint8Array.of(1));c.close();},cancel(){canceled++;}});
+  const responses=[new Response(body,{status:206}),new Response(null,{status:200})];
+  environment(t,async()=>responses.shift(),()=>assert.fail('incomplete response must not decode'));
+  for(let i=0;i<2;i++)await assert.rejects(loadAudioWaveform('https://example.test/a.wav'),{name:'NetworkError'});
+  assert.equal(canceled,1);assert.equal(body.locked,false);
+});
+
+test('declared oversize response is canceled before reading or decoding', async t=>{
+  let canceled=0;
+  const body=new ReadableStream({start(c){c.enqueue(Uint8Array.of(1));c.close();},cancel(){canceled++;}});
+  environment(t,async()=>new Response(body,{headers:{'content-length':'10001'}}),()=>assert.fail('oversized response must not decode'));
+  await assert.rejects(loadAudioWaveform('https://example.test/a.wav',{maxBytes:10000}),RangeError);
+  assert.equal(canceled,1);assert.equal(body.locked,false);
+});
+
+test('empty network chunks do not affect exact-length collection and empty files reject', async t=>{
+  const body=new ReadableStream({start(c){c.enqueue(new Uint8Array());c.enqueue(Uint8Array.of(1,2,3));c.close();}});
+  const empty=new ReadableStream({start(c){c.close();}});
+  const responses=[new Response(body),new Response(empty)];let decoded=0;
+  environment(t,async()=>responses.shift(),bytes=>{decoded++;assert.deepEqual(new Uint8Array(bytes),Uint8Array.of(1,2,3));});
+  assert.deepEqual(await loadAudioWaveform('https://example.test/a.wav'),[.5]);
+  await assert.rejects(loadAudioWaveform('https://example.test/a.wav'),TypeError);
+  assert.equal(decoded,1);assert.equal(body.locked,false);assert.equal(empty.locked,false);
+});
+
+test('duration and aggregate channel sample limits independently prevent waveform analysis',async t=>{
+  const previous=globalThis.OfflineAudioContext;
+  t.after(()=>{if(previous===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previous;});
+  let reads=0;
+  const samples=Float32Array.of(.25,.25,.25,.25,.75,.75,.75,.75);
+  globalThis.OfflineAudioContext=class {
+    async decodeAudioData(){return {duration:2,length:samples.length,numberOfChannels:2,getChannelData:()=>{reads++;return samples;}};}
+  };
+  const blob=new Blob(['audio']);
+  await assert.rejects(loadAudioWaveform(blob,{maxDuration:1,maxSamples:100}),RangeError);
+  await assert.rejects(loadAudioWaveform(blob,{maxDuration:2,maxSamples:15}),RangeError);
+  assert.equal(reads,0);
+  await assert.doesNotReject(async()=>{
+    assert.deepEqual(await loadAudioWaveform(blob,{maxDuration:2,maxSamples:16,bins:2}),[.25,.75]);
+  });
+  assert.equal(reads,2);
 });
