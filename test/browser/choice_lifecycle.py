@@ -25,12 +25,12 @@ with sync_playwright() as playwright:
     page.evaluate('''async source=>{
       const nativeRequest=window.requestAnimationFrame.bind(window);
       const nativeCancel=window.cancelAnimationFrame.bind(window);
-      window.frames=new Set();window.frameRuns=0;
+      window.pendingFrames=new Set();window.frameRuns=0;
       window.requestAnimationFrame=callback=>{
-        const id=nativeRequest(time=>{frames.delete(id);frameRuns++;callback(time);});
-        frames.add(id);return id;
+        const id=nativeRequest(time=>{pendingFrames.delete(id);frameRuns++;callback(time);});
+        pendingFrames.add(id);return id;
       };
-      window.cancelAnimationFrame=id=>{frames.delete(id);nativeCancel(id);};
+      window.cancelAnimationFrame=id=>{pendingFrames.delete(id);nativeCancel(id);};
       window.createChoice=(await import(URL.createObjectURL(new Blob([source],{type:'text/javascript'})))).createChoice;
       window.options=[{value:'a',label:'Alpha'},{value:'b',label:'Beta'}];
       window.selected=[];
@@ -41,7 +41,7 @@ with sync_playwright() as playwright:
       window.reset=()=>{window.c?.destroy();window.c=make();};
       window.reset();
       window.panel=()=>c.element.querySelector('[role=listbox]');
-      window.choiceClosed=()=>c.trigger.getAttribute('aria-expanded')==='false'&&!c.trigger.hasAttribute('aria-activedescendant')&&frames.size===0;
+      window.choiceClosed=()=>c.trigger.getAttribute('aria-expanded')==='false'&&!c.trigger.hasAttribute('aria-activedescendant')&&pendingFrames.size===0;
     }''', source)
 
     if page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"):
@@ -64,13 +64,31 @@ with sync_playwright() as playwright:
             page.evaluate('reset()')
             page.evaluate("action=>{panel().addEventListener('beforetoggle',e=>{if(e.newState!=='open')return;if(action==='destroy')c.destroy();else if(action==='disable')c.update(options,'a',true);else c.close()},{once:true});c.trigger.click()}", action)
             assert page.evaluate("choiceClosed()&&!panel().matches(':popover-open')"), action
+        # Selection is controlled by the host. A synchronous value update
+        # during opening must not leave the old choice highlighted.
+        page.evaluate("reset();panel().addEventListener('beforetoggle',e=>{if(e.newState==='open')c.update(options,'b')},{once:true});c.trigger.click()")
+        assert page.evaluate("panel().querySelector('[data-active]')===panel().querySelector('[aria-selected=true]')")
+        page.keyboard.press('Enter')
+        assert page.evaluate("choiceClosed()&&selected.length===0&&c.trigger.innerText==='Beta'")
+        # A hidden popover can precede its asynchronous toggle notification.
+        # Its stale active descendant must never commit a value.
+        page.evaluate('reset();c.trigger.click()')
+        page.keyboard.press('End')
+        page.evaluate("panel().hidePopover();c.trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))")
+        assert page.evaluate('choiceClosed()&&selected.length===0')
+        # A host may replace the options while the native close event runs.
+        # Never publish a selection removed by that newer controlled update.
+        page.evaluate('reset();c.trigger.click()')
+        page.keyboard.press('End')
+        page.evaluate("panel().addEventListener('beforetoggle',e=>{if(e.newState==='closed')c.update([options[0]],'a')},{once:true});c.trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))")
+        assert page.evaluate("choiceClosed()&&selected.length===0&&c.trigger.innerText==='Alpha'")
         # A position-only layout change does not resize the trigger. The open
         # panel must follow the anchor and stop tracking after dismissal.
         page.evaluate('reset();c.trigger.click()')
         assert page.evaluate("panel().matches(':popover-open')")
         page.evaluate("window.spacer=document.createElement('div');spacer.style.height='120px';c.element.before(spacer)")
         page.wait_for_function("Math.abs(panel().getBoundingClientRect().top-c.trigger.getBoundingClientRect().bottom-4)<1")
-        assert page.evaluate('frames.size===1')
+        assert page.evaluate('pendingFrames.size===1')
         page.evaluate('c.close();window.closedFrameRuns=frameRuns')
         page.wait_for_timeout(100)
         assert page.evaluate('choiceClosed()&&frameRuns===closedFrameRuns')
@@ -83,7 +101,7 @@ with sync_playwright() as playwright:
         assert page.evaluate("panel().matches(':popover-open')")
         page.evaluate('c.destroy()')
         assert page.evaluate('choiceClosed()')
-        print('PASS: canceled native open, reentrant focus/beforetoggle, anchor movement and frame cleanup')
+        print('PASS: canceled native open, reentrant focus/beforetoggle, controlled selection, anchor movement and frame cleanup')
     else:
         print('SKIP: native popover not supported in this engine')
 

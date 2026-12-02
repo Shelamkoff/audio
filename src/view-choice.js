@@ -33,6 +33,7 @@ export function createChoice(doc,label,onSelect) {
   /** @type {number|null} */ let positionFrame=null;
   let value='',active=-1,opened=false,disposed=false;
   let opening=false,openingCancelled=false,closing=false;
+  let revision=0;
   let search='',searchedAt=0;
 
   function place() {
@@ -104,8 +105,9 @@ export function createChoice(doc,label,onSelect) {
     return !disposed&&!trigger.disabled&&choices.length>0&&trigger.isConnected&&panel.isConnected;
   }
   /** @param {number} [index] */
-  function open(index=choices.findIndex(choice=>choice.value===value)) {
+  function open(index) {
     if(opened||opening||closing||!canOpen())return;
+    const startingRevision=revision;
     opening=true;openingCancelled=false;
     try {
       trigger.focus({preventScroll:true});
@@ -146,13 +148,19 @@ export function createChoice(doc,label,onSelect) {
     win?.visualViewport?.addEventListener('resize',place,options);
     win?.visualViewport?.addEventListener('scroll',place,options);
     if(topLayer&&win?.ResizeObserver){observer=new win.ResizeObserver(place);observer.observe(trigger);observer.observe(panel);}
-    place();highlight(Math.max(0,index));
+    const selectedIndex=choices.findIndex(choice=>choice.value===value);
+    // Host updates during focus/beforetoggle take precedence over a stale
+    // requested index, including when the same choices acquire a new value.
+    place();highlight(startingRevision===revision&&index!==undefined?index:Math.max(0,selectedIndex));
     if(opened&&topLayer&&win)positionFrame=win.requestAnimationFrame(monitorPosition);
   }
   /** @param {number} index */
   function commit(index) {
-    const choice=choices[index];close();
-    if(choice&&choice.value!==value&&!disposed&&!trigger.disabled)onSelect(choice.value);
+    if(!opened||(topLayer?!panel.matches(':popover-open'):panel.hidden)){close();return;}
+    const choice=choices[index],startingRevision=revision;close();
+    // Closing a native popover synchronously dispatches beforetoggle. A host
+    // update during that event supersedes a tentative selection.
+    if(choice&&startingRevision===revision&&choice.value!==value&&!disposed&&!trigger.disabled)onSelect(choice.value);
   }
   trigger.addEventListener('click',()=>{if(opened)close();else open();},events);
   trigger.addEventListener('blur',close,events);
@@ -200,7 +208,9 @@ export function createChoice(doc,label,onSelect) {
     const changed=choices.length!==options.length||options.some((choice,i)=>choice.value!==choices[i]?.value||choice.label!==choices[i]?.label);
     const selection=options.find(choice=>choice.value===selected);
     if(!selection)throw new TypeError('Selected choice is missing');
-    const valueChanged=value!==selected;value=selected;trigger.disabled=disabled;
+    const valueChanged=value!==selected;
+    if(changed||valueChanged||trigger.disabled!==disabled)revision++;
+    value=selected;trigger.disabled=disabled;
     if(display.textContent!==selection.label)display.textContent=selection.label;
     if(changed){
       choices=options.map(choice=>({...choice}));
