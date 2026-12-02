@@ -66,3 +66,5 @@ jobs:
       - run: python test/browser/waveform.py
       - run: python test/browser/loader.py
       - run: python test/browser/pages_network.py
+      - run: python scripts/mutate-dom.py
+        if: matrix.browser == 'chromium'

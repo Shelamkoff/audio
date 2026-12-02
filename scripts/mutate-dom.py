@@ -1,0 +1,114 @@
+"""Curated Chromium mutation gate for view and custom-choice contracts.
+
+Each mutation runs independently in a temporary copy. This does not claim an
+exhaustive mutation score or visual/accessibility certification.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VIEW = 'view_lifecycle.py'
+CHOICE = 'choice_lifecycle.py'
+VISIBILITY = 'choice_visibility.py'
+MUTANTS = (
+    (VIEW, 'view.js', 'read document focus instead of shadow focus',
+     'const focused=treeFocus(), documentFocus=doc.activeElement;',
+     'const focused=doc.activeElement, documentFocus=doc.activeElement;'),
+    (VIEW, 'view.js', 'focus the disabled play button after removing the last row',
+     '(play.disabled?rate.trigger:play)', 'play'),
+    (VIEW, 'view.js', 'leave the orphaned scrub session active',
+     'void session.cancel().catch(onError);return null;', 'return null;'),
+    (VIEW, 'view.js', 'begin scrub after focus callback destroys the view',
+     'if(startingScrub||!canStartScrub())return null;', 'if(startingScrub)return null;'),
+    (VIEW, 'view.js', 'do not cancel an active gesture on view destruction',
+     'if(old)void old.session.cancel().catch(()=>{});', ''),
+    (VIEW, 'view.js', 'rewrite unchanged text at every preview',
+     'if(node.textContent!==value)node.textContent=value;', 'node.textContent=value;'),
+    (VIEW, 'view.js', 'do not synchronize the shared seek position',
+     'if(seek.valueAsNumber!==seekValue)seek.value=String(seekValue);', ''),
+    (VIEW, 'view-graphics.js', 'rebuild waveform for equal sample values',
+     'const changed=peaks!==current && (peaks===undefined||current===undefined||peaks.length!==current.length||peaks.some((peak,i)=>peak!==current?.[i]));',
+     'const changed=peaks!==current;'),
+    (VIEW, 'view-graphics.js', 'ignore changed samples with unchanged array length',
+     '||peaks.some((peak,i)=>peak!==current?.[i])', ''),
+    (CHOICE, 'view-choice.js', 'expand ARIA after native opening is canceled',
+     "if(openingCancelled||!canOpen()||!trigger.matches(':focus')||(topLayer&&!panel.matches(':popover-open')))return;",
+     "if(openingCancelled||!canOpen()||!trigger.matches(':focus'))return;"),
+    (CHOICE, 'view-choice.js', 'commit a choice removed during native close',
+     'if(choice&&startingRevision===revision&&choice.value!==value&&!disposed&&!trigger.disabled)',
+     'if(choice&&choice.value!==value&&!disposed&&!trigger.disabled)'),
+    (CHOICE, 'view-choice.js', 'leave the positioning callback queued on close',
+     'if(positionFrame!==null)win?.cancelAnimationFrame(positionFrame);', ''),
+    (VISIBILITY, 'view-choice.js', 'retain the visibility observer after close',
+     'visibilityObserver?.disconnect();visibilityObserver=null;', 'visibilityObserver=null;'),
+)
+
+
+def run(workspace, scenario):
+    try:
+        return subprocess.run(
+            [sys.executable, str(workspace / 'test' / 'browser' / scenario)],
+            cwd=workspace, capture_output=True, text=True, timeout=45,
+            env={**os.environ, 'AUDIO_BROWSER': 'chromium'},
+        )
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def main():
+    # The native popover/visibility assertions are part of the gate. Do not
+    # silently accept a baseline that skipped them due to missing APIs.
+    with tempfile.TemporaryDirectory(prefix='audio-dom-mutation-') as directory:
+        workspace = Path(directory)
+        shutil.copytree(ROOT / 'src', workspace / 'src')
+        target = workspace / 'test' / 'browser'
+        target.mkdir(parents=True)
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY):
+            shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
+        for scenario in (VIEW, CHOICE, VISIBILITY):
+            result = run(workspace, scenario)
+            if result is None or result.returncode or 'SKIP:' in result.stdout:
+                print('Baseline must pass without skips: ' + scenario, file=sys.stderr)
+                if result is not None:
+                    print(result.stdout + result.stderr, file=sys.stderr)
+                return 1
+        print('Baseline passed. Running ' + str(len(MUTANTS)) + ' independent DOM mutants.', flush=True)
+        killed = survived = invalid = 0
+        for scenario, filename, label, old, new in MUTANTS:
+            path = workspace / 'src' / filename
+            source = path.read_text(encoding='utf-8')
+            if old == new or source.count(old) != 1:
+                invalid += 1
+                print('INVALID ' + filename + ': ' + label, flush=True)
+                continue
+            path.write_text(source.replace(old, new, 1), encoding='utf-8')
+            try:
+                result = run(workspace, scenario)
+            finally:
+                path.write_text(source, encoding='utf-8')
+            # Count an actual assertion failure, not a syntax/import error,
+            # skipped scenario, browser startup failure or runner timeout.
+            if (result is not None and result.returncode == 1 and
+                    'SKIP:' not in result.stdout and
+                    re.search(r'^AssertionError(?::|$)', result.stderr, re.MULTILINE)):
+                killed += 1
+                print('KILLED ' + filename + ': ' + label, flush=True)
+            elif result is not None and result.returncode == 0 and 'SKIP:' not in result.stdout:
+                survived += 1
+                print('SURVIVED ' + filename + ': ' + label, flush=True)
+            else:
+                invalid += 1
+                print('INCONCLUSIVE ' + filename + ': ' + label, flush=True)
+                if result is not None:
+                    print((result.stdout + result.stderr)[-1800:], flush=True)
+        print(f'Curated DOM mutants: {killed} killed, {survived} survived, {invalid} inconclusive/invalid, {len(MUTANTS)} total.')
+        return int(killed != len(MUTANTS))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

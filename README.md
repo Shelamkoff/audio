@@ -171,6 +171,7 @@ pip install playwright==1.57.0
 python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
+python test/browser/view_lifecycle.py
 python test/browser/scrub.py
 python test/browser/choice.py
 python test/browser/choice_lifecycle.py
@@ -179,7 +180,9 @@ python test/browser/waveform.py
 python test/browser/loader.py
 ```
 
-Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The eight offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The nine offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+
+The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises 13 curated independent mutations of playlist focus, scrub ownership, waveform rendering, and custom selector lifecycle contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 

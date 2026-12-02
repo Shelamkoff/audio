@@ -49,3 +49,7 @@ Playlist focus restoration uses the owning document or ShadowRoot, including clo
 ## Rendering stability during preview
 
 Unchanged text, attributes, input values and style properties are not reassigned on each snapshot. A 100-step preview within one displayed second changes only the waveform and seek position styles (at most 200 mutation records, with no static control/text changes). Equivalent waveform samples preserve both SVG layers even when a metadata edit produces a new array; changed samples replace the geometry. The lifecycle scenario checks actual mutation records and node identity, not browser frame time.
+
+## DOM test quality gate
+
+Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the lifecycle, selector lifecycle and selector visibility scenarios on independent temporary source mutations. All 13 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
