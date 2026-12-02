@@ -109,3 +109,7 @@ The Node.js 22 CI job enforces aggregate coverage of at least 95% lines, 90% bra
 ## DOM regression and mutation checks
 
 The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 13 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
+
+## Retained headless handles and collection
+
+Subscription handles and scrub sessions hold a small detachable cell. Unsubscribe, controller destruction, and every scrub invalidation clear the callbacks that reference the controller, so a stale handle no longer keeps it or its media alive. Waveform binding disposers clear their lifetime callback, and canceled provider promise reactions hold only the detached job record even if the provider ignores abort and never settles. This cannot free resources independently retained by the application or its own provider. `node --expose-gc scripts/check-core-lifetime.mjs` verifies 220 destroyed controller/media pairs, with 200 retained handle sets and 100 still-pending externally rooted provider promises, under explicit Node GC. It is an engine-specific reachability check, not a universal heap bound.

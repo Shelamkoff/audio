@@ -158,11 +158,12 @@ Run the following quality gates using Node.js 22.x (the version family used for 
 ```sh
 npm run test:coverage
 npm run test:mutation
+node --expose-gc scripts/check-core-lifetime.mjs
 ```
 
 Coverage thresholds for the aggregate headless modules are 95% lines, 90% branches and 90% functions. The report lists each module separately; DOM view and selector code are covered by browser scenarios, not by this headless measurement.
 
-The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 39 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score.
+The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 39 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC lifetime check verifies that retained inactive handles and pending canceled providers do not retain destroyed controllers/media. It is a Node-specific reachability stress check.
 
 Browser integration checks (optional Python Playwright dependency; use the CI-pinned version):
 

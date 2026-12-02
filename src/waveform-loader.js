@@ -107,7 +107,27 @@ export async function loadAudioWaveform(source, options = {}) {
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./playlist.js').Track} Track */
 /** @typedef {{load:(track:Track,signal:AbortSignal)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
-/** @typedef {{track:Track,controller:AbortController,settled:boolean}} Job */
+/** @typedef {{start:()=>readonly number[]|null|Promise<readonly number[]|null>,publish:(waveform:readonly number[]|null)=>void,report:(error:unknown)=>void}} JobCallbacks */
+/** @typedef {{track:Track,controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} Job */
+/** @typedef {{dispose:(()=>void)|null}} BindingLifetime */
+
+/** @param {BindingLifetime} lifetime @returns {()=>void} */
+function bindingHandle(lifetime) {
+  return ()=>{const dispose=lifetime.dispose;lifetime.dispose=null;dispose?.();};
+}
+/**
+ * Promise reactions retain only a small job cell, not the binding scope.
+ * Cancellation detaches its application callbacks even if the provider
+ * ignores the signal and never settles its promise.
+ * @param {Job} job
+ */
+function scheduleJob(job) {
+  void Promise.resolve().then(()=>job.callbacks?job.callbacks.start():null).then(waveform=>{
+    job.settled=true;job.callbacks?.publish(waveform);
+  }).catch(error=>{
+    job.settled=true;job.callbacks?.report(error);
+  }).finally(()=>{job.callbacks=null;job.controller=null;});
+}
 
 /**
  * Opt in once per controller, not once per view. The host chooses how to load
@@ -122,11 +142,18 @@ export function bindAudioWaveforms(player, options) {
   const {load,onError}=options;
   /** @type {Job|null} */ let job=null;
   let disposed=false;
-  const cancel=()=>{const old=job;job=null;if(old&&!old.settled)old.controller.abort();};
+  /** @type {BindingLifetime} */ const lifetime={dispose:null};
+  const cancel=()=>{
+    const old=job;job=null;
+    if(old){
+      const controller=old.controller;old.controller=null;old.callbacks=null;
+      if(!old.settled)controller?.abort();
+    }
+  };
   /** @param {Job} candidate */
   function isCurrent(candidate) {
     const track=player.state.currentTrack;
-    return !disposed && job===candidate && !candidate.controller.signal.aborted && player.state.status!=='destroyed' && track!==null && track.id===candidate.track.id && track.src===candidate.track.src && track.waveform===undefined;
+    return !disposed && job===candidate && candidate.controller!==null && !candidate.controller.signal.aborted && player.state.status!=='destroyed' && track!==null && track.id===candidate.track.id && track.src===candidate.track.src && track.waveform===undefined;
   }
   function observe() {
     if (disposed) return;
@@ -136,25 +163,26 @@ export function bindAudioWaveforms(player, options) {
     if (job?.track.id===track.id && job.track.src===track.src) return;
     cancel();
     if(disposed)return;
-    const current={track,controller:new AbortController(),settled:false};job=current;
-    void Promise.resolve().then(async()=>{
-      if (!isCurrent(current)) return;
-      const waveform=await load(track,current.controller.signal);
-      current.settled=true;
-      if (!isCurrent(current) || waveform===null) return;
-      // Validation can invoke provider-defined accessors. Copy the peaks
-      // before reading authoritative player state, then recheck the job.
-      const peaks=normalizeWaveform(waveform);
-      if (!isCurrent(current)) return;
-      const state=player.state;
-      if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform:peaks}));
-    }).catch(error=>{
-      current.settled=true;
-      if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }
-    });
+    const controller=new AbortController();
+    /** @type {Job} */ const current={track,controller,settled:false,callbacks:null};job=current;
+    current.callbacks={
+      start(){return isCurrent(current)?load(track,controller.signal):null;},
+      publish(waveform){
+        if (!isCurrent(current) || waveform===null) return;
+        // Validation can invoke provider-defined accessors. Copy the peaks
+        // before reading authoritative player state, then recheck the job.
+        const peaks=normalizeWaveform(waveform);
+        if (!isCurrent(current)) return;
+        const state=player.state;
+        if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform:peaks}));
+      },
+      report(error){if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }}
+    };
+    scheduleJob(current);
   }
   const unsubscribe=player.subscribe(observe);
-  function dispose() { if (disposed) return;disposed=true;unsubscribe();cancel(); }
+  function dispose() { if (disposed) return;disposed=true;lifetime.dispose=null;unsubscribe();cancel(); }
+  lifetime.dispose=dispose;
   observe();
-  return dispose;
+  return bindingHandle(lifetime);
 }
