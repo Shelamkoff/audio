@@ -52,7 +52,7 @@ Unchanged text, attributes, input values and style properties are not reassigned
 
 ## DOM test quality gate
 
-Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility, integration contract, option styling and scroll scenarios on independent temporary source mutations. All 20 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
+Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility, integration contract, option styling and scroll scenarios on independent temporary source mutations. All 22 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
 
 ## Destroyed views and stress fixtures
 
@@ -74,4 +74,4 @@ The waveform equality fixture supplies a distinct immutable array with the same 
 
 ## Popup scroll preservation
 
-Native top-layer placement restores the existing scroll offset after measuring the unconstrained popup. An active option that was visible before resizing remains visible when space permits, while deliberate manual scrolling away from it is preserved during anchor movement. `test/browser/choice_scroll.py` checks viewport shrink, host movement, CSS maximum height changes, focus, commit/cancel and the inline fallback using the shipped stylesheet. It covers both standalone system-color contexts and explicit light/dark player themes at 320px; two curated mutants check the scroll restoration and active-option reveal independently.
+Native top-layer placement restores the existing scroll offset after measuring the unconstrained popup. An active option that was visible before resizing remains visible when space permits, while deliberate manual scrolling away from it is preserved during anchor movement. `test/browser/choice_scroll.py` checks viewport shrink, host movement, CSS maximum height changes, focus, commit/cancel and the inline fallback using the shipped stylesheet. It covers both standalone system-color contexts and explicit light/dark player themes at 320px. When ResizeObserver is available, the inline fallback also preserves active-option visibility during height changes without overriding manual scroll or introducing top-layer coordinates. The observer is disconnected on close and destruction. Four curated mutants check scroll restoration, active-option reveal, fallback resize observation and observer cleanup independently.

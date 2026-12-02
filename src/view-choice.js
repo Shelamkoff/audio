@@ -39,7 +39,7 @@ export function createChoice(doc,label,onSelect) {
   let placedHeight=0;
 
   function place() {
-    if(!opened||!topLayer||!win)return;
+    if(!opened||!win)return;
     if(!trigger.isConnected){close();return;}
     const rect=trigger.getBoundingClientRect();
     if(rect.width<=0||rect.height<=0){close();return;}
@@ -58,20 +58,22 @@ export function createChoice(doc,label,onSelect) {
     const panelTop=panel.getBoundingClientRect().top+panel.clientTop;
     const activeRect=activeNode?.getBoundingClientRect();
     const keepActiveVisible=activeRect!==undefined&&previousHeight>0&&activeRect.top>=panelTop-1&&activeRect.bottom<=panelTop+previousHeight+1;
-    const margin=6,gap=4;
-    panel.style.setProperty('--_audio-select-available-width',Math.max(0,right-left-margin*2)+'px');
-    panel.style.setProperty('--_audio-select-trigger-width',rect.width+'px');
-    // Apply the host's maximum height before choosing the side of the trigger.
-    panel.style.setProperty('--_audio-select-available-height',Math.max(0,bottom-top-margin*2)+'px');
-    const wanted=panel.getBoundingClientRect().height;
-    const below=Math.max(0,bottom-margin-rect.bottom-gap),above=Math.max(0,rect.top-gap-top-margin);
-    const upward=below<wanted&&above>below;
-    panel.style.setProperty('--_audio-select-available-height',Math.min(upward?above:below,Math.max(0,bottom-top-margin*2))+'px');
-    const width=panel.getBoundingClientRect().width,height=panel.getBoundingClientRect().height;
-    const rtl=win.getComputedStyle(trigger).direction==='rtl';
-    const x=rtl?rect.left:rect.right-width;
-    panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))+'px';
-    panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)+'px';
+    if(topLayer) {
+      const margin=6,gap=4;
+      panel.style.setProperty('--_audio-select-available-width',Math.max(0,right-left-margin*2)+'px');
+      panel.style.setProperty('--_audio-select-trigger-width',rect.width+'px');
+      // Apply the host's maximum height before choosing the side of the trigger.
+      panel.style.setProperty('--_audio-select-available-height',Math.max(0,bottom-top-margin*2)+'px');
+      const wanted=panel.getBoundingClientRect().height;
+      const below=Math.max(0,bottom-margin-rect.bottom-gap),above=Math.max(0,rect.top-gap-top-margin);
+      const upward=below<wanted&&above>below;
+      panel.style.setProperty('--_audio-select-available-height',Math.min(upward?above:below,Math.max(0,bottom-top-margin*2))+'px');
+      const width=panel.getBoundingClientRect().width,height=panel.getBoundingClientRect().height;
+      const rtl=win.getComputedStyle(trigger).direction==='rtl';
+      const x=rtl?rect.left:rect.right-width;
+      panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))+'px';
+      panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)+'px';
+    }
     placedHeight=panel.clientHeight;
     if(panel.scrollTop!==scrollTop)panel.scrollTop=scrollTop;
     if(keepActiveVisible&&activeNode)reveal(activeNode);
@@ -165,7 +167,7 @@ export function createChoice(doc,label,onSelect) {
     win?.addEventListener('resize',place,options);
     win?.visualViewport?.addEventListener('resize',place,options);
     win?.visualViewport?.addEventListener('scroll',place,options);
-    if(topLayer&&win?.ResizeObserver){observer=new win.ResizeObserver(place);observer.observe(trigger);observer.observe(panel);}
+    if(win?.ResizeObserver){observer=new win.ResizeObserver(place);observer.observe(trigger);observer.observe(panel);}
     // A top-layer panel may escape clipping, but its trigger must remain
     // visible through every ancestor scroller. Observe both native and inline
     // presentations; ignore callbacks queued by a previous open lifetime.

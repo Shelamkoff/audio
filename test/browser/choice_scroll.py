@@ -92,14 +92,47 @@ with sync_playwright() as playwright:
         assert control.get_attribute('aria-expanded')=='false' and control.inner_text()=='2×'
         assert page.evaluate('commits.join(",")==="2"')
         page.evaluate('choice.destroy()')
-    # The inline fallback retains ordinary keyboard scroll and cancel semantics.
-    page.set_viewport_size({'width':320,'height':500});mount(page,True)
-    page.evaluate("document.querySelector('#host').style.setProperty('--audio-select-max-height','80px')")
-    page.get_by_role('combobox',name='Speed').click();page.keyboard.press('End');settle(page)
-    assert measure(page)['visible'],measure(page)
-    page.keyboard.press('Escape')
-    assert page.evaluate('commits.length===0 && choice.trigger.getAttribute("aria-expanded")==="false"')
-    page.evaluate('choice.destroy()')
+    # Fallback layout is handled by CSS, but changes to its scrollport must
+    # preserve the same active-option visibility and manual-scroll contract.
+    for scheme in ('light','dark'):
+        page.emulate_media(color_scheme=scheme)
+        page.set_viewport_size({'width':320,'height':500});mount(page,True,theme=scheme)
+        page.evaluate('''()=>{
+          const Native=window.ResizeObserver;window.originalResizeObserver=Native;
+          window.trackedResizeObservers=new Set();
+          window.ResizeObserver=class extends Native {
+            observe(target){super.observe(target);trackedResizeObservers.add(this);}
+            disconnect(){super.disconnect();trackedResizeObservers.delete(this);}
+          };
+        }''')
+        control=page.get_by_role('combobox',name='Speed')
+        control.click();page.keyboard.press('End');settle(page)
+        before=measure(page)
+        assert before['visible'] and before['focused'], before
+        assert page.evaluate('trackedResizeObservers.size===1')
+        assert page.evaluate("panel.style.position==='' && panel.style.top==='' && panel.style.left===''")
+        page.evaluate("document.querySelector('#host').style.setProperty('--audio-select-max-height','80px')");settle(page)
+        capped=measure(page)
+        assert capped['height']<=81 and capped['visible'] and capped['focused'], capped
+        # When the user has scrolled away from a keyboard-active option,
+        # subsequent height changes must not snap back to it.
+        page.keyboard.press('Home');page.evaluate('panel.scrollTop=panel.scrollHeight');settle(page)
+        manual=measure(page)
+        assert not manual['visible'] and manual['scroll']>0, manual
+        page.evaluate("document.querySelector('#host').style.setProperty('--audio-select-max-height','100px')");settle(page)
+        resized=measure(page)
+        assert not resized['visible'] and resized['scroll']>0 and resized['focused'], resized
+        page.keyboard.press('End');settle(page)
+        assert measure(page)['visible'],measure(page)
+        assert page.evaluate('commits.length===0')
+        page.keyboard.press('Escape')
+        assert page.evaluate('commits.length===0 && choice.trigger.getAttribute("aria-expanded")==="false"')
+        assert page.evaluate('trackedResizeObservers.size===0')
+        control.click();settle(page)
+        assert page.evaluate('trackedResizeObservers.size===1')
+        page.evaluate('choice.destroy()')
+        assert page.evaluate('trackedResizeObservers.size===0')
+        page.evaluate('()=>{window.ResizeObserver=originalResizeObserver;}')
     assert not errors,errors
     print('PASS: native popup resize, anchor movement, manual scroll, theme height and fallback keyboard scroll')
     browser.close()

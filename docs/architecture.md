@@ -108,7 +108,7 @@ The Node.js 22 CI job enforces aggregate coverage of at least 95% lines, 90% bra
 
 ## DOM regression and mutation checks
 
-The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 20 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
+The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 22 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
 
 ## Retained headless handles and collection
 
@@ -132,4 +132,4 @@ The package exports the headless runtime, the optional view and the stylesheet. 
 
 ## Selector scroll continuity
 
-Native top-layer positioning restores the prior scroll offset after measuring the panel's natural size. If a previously visible active option becomes clipped by a height constraint, placement reveals it within the actual client area without committing the choice. Deliberate manual scrolling away from the active option survives anchor movement; keyboard navigation explicitly reveals the active option. The inline fallback keeps keyboard scrolling but does not guarantee viewport-aware placement. See `test/browser/choice_scroll.py`.
+Native top-layer positioning restores the prior scroll offset after measuring the panel's natural size. If a previously visible active option becomes clipped by a height constraint, placement reveals it within the actual client area without committing the choice. Deliberate manual scrolling away from the active option survives anchor movement; keyboard navigation explicitly reveals the active option. The inline fallback shares scrollport resize handling when ResizeObserver is available and releases the observer when closed; its CSS positioning still does not guarantee viewport-aware placement. See `test/browser/choice_scroll.py`.
