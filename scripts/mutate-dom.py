@@ -17,6 +17,7 @@ CHOICE = 'choice_lifecycle.py'
 VISIBILITY = 'choice_visibility.py'
 INTEGRATION = 'integration_contract.py'
 STYLE = 'choice_style.py'
+SCROLL = 'choice_scroll.py'
 MUTANTS = (
     (VIEW, 'view.js', 'read document focus instead of shadow focus',
      'const focused=treeFocus(), documentFocus=doc.activeElement;',
@@ -54,6 +55,10 @@ MUTANTS = (
      'if(positionFrame!==null)win?.cancelAnimationFrame(positionFrame);', ''),
     (VISIBILITY, 'view-choice.js', 'retain the visibility observer after close',
      'visibilityObserver?.disconnect();visibilityObserver=null;', 'visibilityObserver=null;'),
+    (SCROLL, 'view-choice.js', 'lose manual scroll during popup positioning',
+     'if(panel.scrollTop!==scrollTop)panel.scrollTop=scrollTop;', ''),
+    (SCROLL, 'view-choice.js', 'leave active option clipped after resize',
+     'if(keepActiveVisible&&activeNode)reveal(activeNode);', ''),
     (STYLE, 'styles.css', 'restore inset border on active option',
      '.audio-choice__option[data-active] { background:',
      '.audio-choice__option[data-active] { box-shadow: inset 0 -2px 0 currentColor; background:'),
@@ -84,9 +89,9 @@ def main():
         shutil.copytree(ROOT / 'src', workspace / 'src')
         target = workspace / 'test' / 'browser'
         target.mkdir(parents=True)
-        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE):
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL):
             shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
-        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE):
+        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL):
             result = run(workspace, scenario)
             if result is None or result.returncode or 'SKIP:' in result.stdout:
                 print('Baseline must pass without skips: ' + scenario, file=sys.stderr)

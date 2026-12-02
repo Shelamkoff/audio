@@ -36,6 +36,7 @@ export function createChoice(doc,label,onSelect) {
   let opening=false,openingCancelled=false,closing=false;
   let revision=0;
   let search='',searchedAt=0;
+  let placedHeight=0;
 
   function place() {
     if(!opened||!topLayer||!win)return;
@@ -48,6 +49,15 @@ export function createChoice(doc,label,onSelect) {
     const right=left+(viewport?.width??doc.documentElement.clientWidth);
     const bottom=top+(viewport?.height??doc.documentElement.clientHeight);
     if(rect.bottom<=top||rect.top>=bottom||rect.right<=left||rect.left>=right){close();return;}
+    // Measuring the natural panel height may temporarily enlarge the
+    // scrollport and clamp scrollTop. Restore the user's original offset
+    // after the final constraints are applied. If the active option was
+    // visible before a shrink, keep it visible in the new scrollport.
+    const scrollTop=panel.scrollTop,previousHeight=Math.max(placedHeight,panel.clientHeight);
+    const activeNode=nodes[active];
+    const panelTop=panel.getBoundingClientRect().top+panel.clientTop;
+    const activeRect=activeNode?.getBoundingClientRect();
+    const keepActiveVisible=activeRect!==undefined&&previousHeight>0&&activeRect.top>=panelTop-1&&activeRect.bottom<=panelTop+previousHeight+1;
     const margin=6,gap=4;
     panel.style.setProperty('--_audio-select-available-width',Math.max(0,right-left-margin*2)+'px');
     panel.style.setProperty('--_audio-select-trigger-width',rect.width+'px');
@@ -62,6 +72,9 @@ export function createChoice(doc,label,onSelect) {
     const x=rtl?rect.left:rect.right-width;
     panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))+'px';
     panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)+'px';
+    placedHeight=panel.clientHeight;
+    if(panel.scrollTop!==scrollTop)panel.scrollTop=scrollTop;
+    if(keepActiveVisible&&activeNode)reveal(activeNode);
   }
   // ResizeObserver does not report position-only layout shifts. Track the
   // anchor only while the top-layer popup is open; unchanged frames do not
@@ -74,6 +87,13 @@ export function createChoice(doc,label,onSelect) {
     if(!anchorRect||rect.x!==anchorRect.x||rect.y!==anchorRect.y||rect.width!==anchorRect.width||rect.height!==anchorRect.height)place();
     if(opened)positionFrame=win.requestAnimationFrame(monitorPosition);
   }
+  /** @param {HTMLElement} node */
+  function reveal(node) {
+    const nr=node.getBoundingClientRect(),top=panel.getBoundingClientRect().top+panel.clientTop;
+    const height=panel.clientHeight;
+    if(nr.top<top||nr.height>height)panel.scrollTop+=nr.top-top;
+    else if(nr.bottom>top+height)panel.scrollTop+=nr.bottom-top-height;
+  }
   /** @param {number} index @param {boolean} [scroll] */
   function highlight(index,scroll=true) {
     active=Math.max(0,Math.min(index,choices.length-1));
@@ -81,11 +101,7 @@ export function createChoice(doc,label,onSelect) {
     if(!opened||!node)return;
     trigger.setAttribute('aria-activedescendant',node.id);
     for(let i=0;i<nodes.length;i++)nodes[i]?.toggleAttribute('data-active',i===active);
-    if(scroll){
-      const nr=node.getBoundingClientRect(),pr=panel.getBoundingClientRect();
-      if(nr.top<pr.top)panel.scrollTop-=pr.top-nr.top;
-      else if(nr.bottom>pr.bottom)panel.scrollTop+=nr.bottom-pr.bottom;
-    }
+    if(scroll)reveal(node);
   }
   function hidePanel() {
     if(topLayer){if(panel.matches(':popover-open'))panel.hidePopover();}else panel.hidden=true;
@@ -96,7 +112,7 @@ export function createChoice(doc,label,onSelect) {
     opened=false;openEvents?.abort();openEvents=null;observer?.disconnect();observer=null;
     visibilityObserver?.disconnect();visibilityObserver=null;
     if(positionFrame!==null)win?.cancelAnimationFrame(positionFrame);
-    positionFrame=null;anchorRect=null;
+    positionFrame=null;anchorRect=null;placedHeight=0;
     trigger.setAttribute('aria-expanded','false');trigger.removeAttribute('aria-activedescendant');
     for(const node of nodes)node.removeAttribute('data-active');
     search='';searchedAt=0;

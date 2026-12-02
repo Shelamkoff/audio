@@ -52,7 +52,7 @@ Unchanged text, attributes, input values and style properties are not reassigned
 
 ## DOM test quality gate
 
-Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility, integration contract and option styling scenarios on independent temporary source mutations. All 18 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
+Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility, integration contract and option styling scenarios on independent temporary source mutations. All 20 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
 
 ## Destroyed views and stress fixtures
 
@@ -71,3 +71,7 @@ The waveform equality fixture supplies a distinct immutable array with the same 
 ## Borderless selector option states
 
 `test/browser/choice_style.py` uses the shipped stylesheet and actual custom selector at 320px in Chromium. It checks ordinary, active, selected and hovered options for zero border widths, no outline and no box shadow. The active option has a contrasting fill, while the committed value retains a check and its own background. It checks computed/composited sRGB contrast (at least 4.5:1 for text and 3:1 for the active fill and selected check), explicit and automatic light/dark themes, standalone use, custom tokens, native popover/fallback, forced colors, keyboard focus, Escape cancellation and pointer/keyboard selection. Forced-colors panel and trigger borders remain intentional. Three CSS mutants exercise inset border restoration, removal of active fill and loss of check contrast.
+
+## Popup scroll preservation
+
+Native top-layer placement restores the existing scroll offset after measuring the unconstrained popup. An active option that was visible before resizing remains visible when space permits, while deliberate manual scrolling away from it is preserved during anchor movement. `test/browser/choice_scroll.py` checks viewport shrink, host movement, CSS maximum height changes, focus, commit/cancel and the inline fallback; two curated mutants check the scroll restoration and active-option reveal independently.
