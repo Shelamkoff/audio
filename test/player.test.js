@@ -280,3 +280,34 @@ test('commit at duration does not resume when native currentTime lags the reques
   if(media.plays.length>1)media.plays.at(-1).resolve();
   await done;assert.equal(requested,120);assert.equal(media.plays.length,1);assert.equal(media.paused,true);
 });
+
+test('repeat of a finite fully seekable source reuses the loaded resource', async () => {
+  for (const repeat of ['one', 'all']) {
+    const {player, media} = setup(list('a'), {repeat});
+    media.ready(); await start(player, media);
+    const loads = media.loads;
+    media.currentTime = media.duration;
+    // Native play() rewinds an ended, seekable audio element.
+    const play = media.play.bind(media);
+    media.play = () => { if (media.ended) media.currentTime = 0; return play(); };
+    media.end();
+    assert.equal(media.loads, loads);
+    assert.equal(player.state.currentTime, 0);
+    assert.equal(player.state.duration, 120);
+    assert.equal(player.state.playPending, true);
+    media.fire('ended'); // obsolete duplicate event
+    assert.equal(media.plays.length, 2);
+    media.plays.at(-1).resolve(); await flush();
+    assert.equal(player.state.status, 'playing');
+    player.destroy();
+  }
+});
+test('repeat of a nonseekable source still reloads it', async () => {
+  const {player, media} = setup(list('a'), {repeat:'one'});
+  media.ready(120, ranges()); await start(player, media);
+  const loads = media.loads;
+  media.end();
+  assert.equal(media.loads, loads + 1);
+  media.plays.at(-1).resolve(); await flush();
+  player.destroy();
+});

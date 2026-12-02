@@ -81,3 +81,7 @@ A subscription receives only snapshots committed strictly after its registration
 ## Encoded waveform response collection
 
 The response reader is explicitly canceled on abort and releases its lock and abort listener in all completion paths. Encoded chunks are copied into a geometrically growing contiguous buffer whose capacity never exceeds the configured encoded byte limit, rather than retained individually. The decoder receives exactly the collected byte length. Native decoder allocation is still outside this encoded-size bound. Regression tests: `test/waveform-stream.test.js`.
+
+## Repeat without redundant resource reload
+
+On natural completion, repeating the same finite positive-duration source with a single seekable interval covering the entire recording uses native `play()` to restart the ended media element, retaining its loaded metadata and buffer. Nonseekable, partial-range and different-source transitions retain the existing resource-loading path. An ended notification must correspond to paused, ended media with active playback intent. Unit tests cover repeat-one, single-item repeat-all, and the fallback; the real-media smoke test asserts that a same-source repeat does not call `load()` again.

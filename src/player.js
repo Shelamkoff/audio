@@ -371,11 +371,18 @@ export class AudioPlayer {
     if (type === 'error' && media.error) {
       const pending=this.#pending; this.#pending=null; this.#scrub=null; this.#intent=false; this.#buffering=false;
       this.#error=nativeFailure(media.error.code); this.#status='error'; pending?.reject(asException(this.#error));
-    } else if (type === 'ended' && media.ended && this.#intent) {
-      this.#intent=false; this.#buffering=false;
+    } else if (type === 'ended' && media.ended && media.paused && this.#intent) {
       const next=this.#order.afterEnd(this.#selected,this.#repeat);
-      if (next !== null) { this.#load(next); void this.#start().catch(()=>{}); return; }
       this.#cancel(); this.#status='ended';
+      if (next !== null) {
+        // Native play() rewinds an ended, fully seekable finite resource.
+        // Preserve its metadata and buffer instead of reloading on repeat.
+        const ranges=media.seekable;
+        const reuse=next===this.#selected && Number.isFinite(media.duration) && media.duration>0 &&
+          ranges.length===1 && ranges.start(0)===0 && ranges.end(0)>=media.duration;
+        if (!reuse) this.#load(next);
+        void this.#start().catch(()=>{}); return;
+      }
     } else if (type==='playing' && this.#intent && !media.paused && !media.ended) {
       this.#status='playing'; this.#buffering=false;
     } else if (type==='waiting' && this.#intent && !media.paused && media.readyState<3) this.#buffering=true;

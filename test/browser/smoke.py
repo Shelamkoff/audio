@@ -26,6 +26,9 @@ with sync_playwright() as playwright:
     page.on('pageerror', lambda error: page_errors.append(str(error)))
     page.set_content('<button id="go">Play</button>')
     page.evaluate(r'''async ({files, wav}) => {
+      const nativeLoad=HTMLMediaElement.prototype.load;
+      window.loads=0;
+      HTMLMediaElement.prototype.load=function(){loads++;return nativeLoad.call(this);};
       const urls = {};
       for (const [name, source] of Object.entries(files)) {
         const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
@@ -51,9 +54,12 @@ with sync_playwright() as playwright:
     page.wait_for_function("player.state.status==='ended'", timeout=8000)
     page.evaluate("player.select('a'); player.setRepeat('one')")
     page.wait_for_function("player.state.status==='ready'", timeout=5000)
+    page.evaluate('window.beforeRepeatLoads=loads')
     page.click('#go')
     page.wait_for_function("player.state.status==='playing' && player.state.currentTime > .4", timeout=5000)
     page.wait_for_function("player.state.status==='playing' && player.state.currentTime < .3", timeout=8000)
+    assert page.evaluate('loads===beforeRepeatLoads'), page.evaluate('[loads,beforeRepeatLoads]')
+    assert page.evaluate('player.state.duration===2')
     page.evaluate('player.pause()')
     assert page.evaluate("player.state.status==='paused'")
     page.evaluate('player.seek(.5)')
