@@ -55,6 +55,10 @@ export class PlaybackOrder {
 
   /** @param {readonly string[]} ids @param {string|null} selected @param {boolean} retained */
   replace(ids, selected, retained) {
+    // Metadata-only edits do not change either traversal sequence. A replaced
+    // selected source can still require moving the new selection to the front.
+    if(ids.length===this.#canonical.length && ids.every((id,index)=>id===this.#canonical[index]) &&
+      (!this.#shuffle || retained || selected===null || this.#ids[0]===selected))return;
     const canonical = Object.freeze([...ids]);
     if (!this.#shuffle) {
       this.#canonical = canonical;

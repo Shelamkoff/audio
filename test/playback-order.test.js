@@ -72,3 +72,19 @@ test('shuffle membership invariant across many replacements', () => {
     assert.equal(o.ids[0] ?? null, values[0] ?? null);
   }
 });
+
+test('equivalent ID sequences retain traversal identity except when a new selection must lead shuffle', () => {
+  const o=order();
+  const canonical=o.ids;
+  o.replace([...ids],'b',true);
+  assert.equal(o.ids,canonical);
+  o.setShuffle(true,'b');const shuffled=o.ids;
+  o.replace([...ids],'b',true);
+  assert.equal(o.ids,shuffled);
+  o.replace([...ids],'a',false);
+  assert.deepEqual(o.ids,['a','b','c','d']);
+  assert.equal(o.adjacent('a',1,'off'),'b');
+  const reordered=o.ids;
+  o.replace([...ids],'a',false);
+  assert.equal(o.ids,reordered);
+});

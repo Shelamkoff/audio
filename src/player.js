@@ -27,26 +27,41 @@ function numberIn(value, min, max, name) {
 function boolean(value, name) { if (typeof value !== 'boolean') throw new TypeError('Invalid ' + name); }
 /** @param {unknown} value @returns {asserts value is RepeatMode} */
 function repeatMode(value) { if (value !== 'off' && value !== 'one' && value !== 'all') throw new TypeError('Invalid repeat mode'); }
-/** @param {Playlist} playlist @param {string} base */
-function sources(playlist, base) {
+/** @typedef {{src:string,url:string,artwork:string|undefined}} TrackSource */
+/** @param {Playlist} playlist @param {string} base @param {Map<string,TrackSource>} [previous] */
+function sources(playlist, base, previous) {
   if (!(playlist instanceof Playlist)) throw new TypeError('Expected a Playlist');
+  /** @type {Map<string,TrackSource>} */
   const urls = new Map();
   for (const track of playlist) {
-    urls.set(track.id, resolveMediaUrl(track.src, base));
-    if (track.artwork !== undefined) resolveMediaUrl(track.artwork, base);
+    const cached = previous?.get(track.id);
+    // Reuse only source fields already validated against this exact base.
+    if (cached && cached.src===track.src && cached.artwork===track.artwork) {
+      urls.set(track.id,cached);continue;
+    }
+    const url=cached && cached.src===track.src?cached.url:resolveMediaUrl(track.src,base);
+    if(track.artwork!==undefined && cached?.artwork!==track.artwork)resolveMediaUrl(track.artwork,base);
+    urls.set(track.id,{src:track.src,url,artwork:track.artwork});
   }
   return urls;
 }
 /** @param {TimeRanges} native @param {readonly TimeRange[]} previous */
 function readRanges(native, previous) {
-  /** @type {TimeRange[]} */
-  const next = [];
+  /** @type {TimeRange[]|null} */
+  let next = null;
+  let count=0;
   for (let i = 0; i < native.length; i++) {
     const start = native.start(i), end = native.end(i);
-    if (Number.isFinite(start) && Number.isFinite(end) && start <= end) next.push(Object.freeze({ start, end }));
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start>end)continue;
+    const old=previous[count];
+    const unchanged=old!==undefined && old.start===start && old.end===end;
+    if (!unchanged && next===null)next=previous.slice(0,count);
+    if (next!==null)next.push(unchanged?old:Object.freeze({start,end}));
+    count++;
   }
-  if (previous.length === next.length && next.every((r,i) => r.start === previous[i]?.start && r.end === previous[i]?.end)) return previous;
-  return next.length ? Object.freeze(next) : emptyRanges;
+  if(count===0)return emptyRanges;
+  if(next!==null)return Object.freeze(next);
+  return count===previous.length?previous:Object.freeze(previous.slice(0,count));
 }
 /** @param {number} code @returns {PlaybackFailure} */
 function nativeFailure(code) {
@@ -77,7 +92,8 @@ export class AudioPlayer {
   /** @type {HTMLAudioElement|null} */ #media;
   /** @type {()=>string} */ #base;
   /** @type {Playlist} */ #playlist;
-  /** @type {Map<string,string>} */ #urls;
+  /** @type {Map<string,TrackSource>} */ #urls;
+  /** @type {string} */ #resolvedBase;
   /** @type {PlaybackOrder} */ #order;
   /** @type {string|null} */ #selected = null;
   /** @type {RepeatMode} */ #repeat;
@@ -89,7 +105,7 @@ export class AudioPlayer {
   #buffering = false;
   /** @type {PlayerState|null} */ #snapshot = null;
   /** @type {Map<object,{listener:Listener,after:number}>} */ #listeners = new Map();
-  /** @type {{state:PlayerState,revision:number}[]} */ #notifications = [];
+  /** @type {({state:PlayerState,revision:number}|undefined)[]} */ #notifications = [];
   #revision = 0;
   #notifying = false;
   /** @type {((error:unknown)=>void)|undefined} */ #onListenerError;
@@ -101,7 +117,8 @@ export class AudioPlayer {
     if (!['none','metadata','auto'].includes(preload)) throw new TypeError('Invalid preload');
     numberIn(volume, 0, 1, 'volume'); boolean(muted, 'muted'); numberIn(playbackRate, .5, 2, 'playback rate'); repeatMode(repeat); boolean(shuffle, 'shuffle');
     if (onListenerError !== undefined && typeof onListenerError !== 'function') throw new TypeError('Invalid listener error handler');
-    this.#urls = sources(playlist, base());
+    this.#resolvedBase = base();
+    this.#urls = sources(playlist,this.#resolvedBase);
     this.#media = media; this.#base = base; this.#playlist = playlist; this.#repeat = repeat; this.#onListenerError = onListenerError;
     this.#order = new PlaybackOrder(playlist.tracks.map(t => t.id));
     this.#selected = playlist.at(0)?.id ?? null;
@@ -150,8 +167,9 @@ export class AudioPlayer {
     if (this.#notifying) return;
     this.#notifying = true;
     try {
-      while (this.#notifications.length) {
-        const notification = this.#notifications.shift();
+      for(let index=0;index<this.#notifications.length;index++) {
+        const notification=this.#notifications[index];
+        this.#notifications[index]=undefined;
         if (!notification) continue;
         const {state,revision}=notification;
         for (const [key, subscription] of [...this.#listeners]) {
@@ -162,7 +180,7 @@ export class AudioPlayer {
         }
         if (state.status === 'destroyed') { this.#listeners.clear(); this.#onListenerError = undefined; }
       }
-    } finally { this.#notifying = false; }
+    } finally { this.#notifications.length=0;this.#notifying=false; }
   }
 
   #cancel() {
@@ -177,19 +195,22 @@ export class AudioPlayer {
     this.#cancel(); media.pause();
     this.#selected = id; this.#error = null;
     this.#status = id === null ? 'empty' : 'loading';
-    const url = id === null ? undefined : this.#urls.get(id);
+    const url = id === null ? undefined : this.#urls.get(id)?.url;
     if (url === undefined) media.removeAttribute('src'); else media.src = url;
     media.load();
   }
 
   /** @param {Playlist} playlist */
   setPlaylist(playlist) {
-    this.#audio(); const urls = sources(playlist,this.#base());
+    this.#audio();
+    const base=this.#base(), sameBase=base===this.#resolvedBase;
+    if(playlist===this.#playlist && sameBase){this.#emit();return;}
+    const urls=sources(playlist,base,sameBase?this.#urls:undefined);
     const id = this.#selected;
-    const retained = id !== null && urls.has(id) && urls.get(id) === this.#urls.get(id);
+    const retained = id !== null && urls.has(id) && urls.get(id)?.url === this.#urls.get(id)?.url;
     const selected = retained ? id : playlist.at(0)?.id ?? null;
     this.#order.replace(playlist.tracks.map(t=>t.id),selected,retained);
-    this.#playlist = playlist; this.#urls = urls;
+    this.#playlist = playlist; this.#urls = urls;this.#resolvedBase=base;
     if (!retained && (id !== null || selected !== null)) this.#load(selected);
     this.#emit();
   }
@@ -400,7 +421,7 @@ export class AudioPlayer {
     media.pause(); media.removeAttribute('src'); media.load();
     this.#media=null; this.#playlist=new Playlist(); this.#urls.clear(); this.#selected=null;
     this.#order.replace([],null,false); this.#status='destroyed'; this.#error=null;
-    this.#base=()=>''; this.#emit();
+    this.#base=()=>'';this.#resolvedBase='';this.#emit();
   }
 }
 

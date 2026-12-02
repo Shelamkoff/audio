@@ -69,3 +69,86 @@ test('seek clamps huge finite targets to the last available interval',async()=>{
   await session.commit();assert.equal(player.state.currentTime,60);
   player.destroy();
 });
+
+test('metadata-only playlist edits reuse validated URLs; base changes revalidate atomically',()=>{
+  const tracks=new Playlist([
+    {id:'a',src:'voice.wav',artwork:'cover.png',title:'Original'},
+    {id:'b',src:'https://example.test/other.wav',artwork:'https://example.test/other.png'}
+  ]);
+  const metadata=tracks.withUpdatedTrack({...tracks.get('a'),title:'Edited'});
+  const artwork=metadata.withUpdatedTrack({...metadata.get('a'),artwork:'new.png'});
+  const changed=artwork.withUpdatedTrack({...artwork.get('a'),src:'next.wav'});
+  let base='https://example.test/one/';
+  const media=new Media();
+  const player=new AudioPlayer(media,()=>base,{playlist:tracks});
+  const NativeURL=globalThis.URL;
+  const resolved=[];
+  globalThis.URL=class extends NativeURL {constructor(input,base){super(input,base);resolved.push(input);}};
+  try{
+    media.ready([0,60]);media.currentTime=20;media.dispatchEvent(new Event('timeupdate'));
+    player.setPlaylist(metadata);
+    assert.deepEqual(resolved,[]);
+    assert.equal(player.state.currentTrack.title,'Edited');
+    assert.equal(player.state.currentTime,20);
+    player.setPlaylist(artwork);
+    assert.deepEqual(resolved,['new.png']);
+    assert.equal(player.state.currentTime,20);
+    resolved.length=0;player.setPlaylist(artwork);
+    assert.deepEqual(resolved,[]);
+    // Even the same immutable playlist must be revalidated when base changes.
+    const before=player.state;
+    base='file:///tmp/';
+    assert.throws(()=>player.setPlaylist(artwork),TypeError);
+    assert.equal(player.state,before);
+    assert.equal(media.src,'https://example.test/one/voice.wav');
+    resolved.length=0;base='https://example.test/two/';player.setPlaylist(artwork);
+    assert.deepEqual(resolved,['voice.wav','new.png','https://example.test/other.wav','https://example.test/other.png']);
+    assert.equal(media.src,'https://example.test/two/voice.wav');
+    assert.equal(player.state.currentTime,0);
+    resolved.length=0;player.setPlaylist(changed);
+    assert.deepEqual(resolved,['next.wav']);
+    assert.equal(media.src,'https://example.test/two/next.wav');
+  }finally{globalThis.URL=NativeURL;player.destroy();}
+});
+
+test('unchanged media ranges keep their identity even when a neighboring range changes',()=>{
+  const {player,media}=setup();
+  media.ready([0,10],[20,30],[50,60]);
+  const before=player.state.seekable;
+  media.dispatchEvent(new Event('progress'));
+  assert.equal(player.state.seekable,before);
+  media.seekable=ranges([0,10],[20,35],[50,60]);media.dispatchEvent(new Event('progress'));
+  const after=player.state.seekable;
+  assert.notEqual(after,before);
+  assert.equal(after[0],before[0]);assert.equal(after[2],before[2]);
+  assert.notEqual(after[1],before[1]);
+  assert.deepEqual(after,[{start:0,end:10},{start:20,end:35},{start:50,end:60}]);
+  assert.ok(Object.isFrozen(after)&&after.every(Object.isFrozen));
+  media.seekable=ranges([0,10]);media.dispatchEvent(new Event('progress'));
+  assert.equal(player.state.seekable[0],before[0]);
+  assert.equal(player.state.seekable.length,1);
+  media.seekable=ranges();media.dispatchEvent(new Event('progress'));
+  assert.deepEqual(player.state.seekable,[]);
+  player.destroy();
+});
+
+test('large reentrant notification batches preserve order and late subscription boundaries',()=>{
+  const {player}=setup();
+  const count=20000, received=[],late=[];
+  let first=true;
+  player.subscribe(()=>{
+    if(!first)return;
+    first=false;
+    for(let i=0;i<count;i++){
+      player.setVolume(i%2===0?.2:.3);
+      if(i===count-2)player.subscribe(s=>late.push(s.volume));
+    }
+  });
+  player.subscribe(s=>received.push(s.volume));
+  player.setVolume(.8);
+  assert.equal(received.length,count+1);
+  assert.equal(received[0],.8);
+  for(let i=0;i<count;i++)assert.equal(received[i+1],i%2===0?.2:.3);
+  assert.deepEqual(late,[.3]);
+  player.destroy();
+});
