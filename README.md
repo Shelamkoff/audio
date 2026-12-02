@@ -149,7 +149,10 @@ npm test
 npm run typecheck
 npm run build:types
 npm pack
+npm run test:package
 ```
+
+The package test creates an actual npm archive, installs it in an isolated offline consumer, checks the public runtime/SSR exports and stylesheet, and typechecks the installed declarations with NodeNext and Bundler resolution and `noUncheckedSideEffectImports`. The stylesheet export has a side-effect-only declaration; it does not promise a JavaScript value export.
 
 ### Core coverage and mutation checks
 
@@ -173,6 +176,7 @@ python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
 python test/browser/view_lifecycle.py
+python test/browser/integration_contract.py
 python test/browser/scrub.py
 python test/browser/choice.py
 python test/browser/choice_lifecycle.py
@@ -181,7 +185,7 @@ python test/browser/waveform.py
 python test/browser/loader.py
 ```
 
-Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The nine offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The ten offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
 
 The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises 13 curated independent mutations of playlist focus, scrub ownership, waveform rendering, and custom selector lifecycle contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification. The Chromium-only `python test/browser/resource_lifetime.py` checks repeated mount/destroy reachability (CDP GC) and a 10,000-row playlist. This uses minimal fixture styles and complements, rather than replaces, the visual scenarios.
 

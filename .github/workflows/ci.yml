@@ -34,7 +34,7 @@ jobs:
       - run: node --expose-gc scripts/check-core-lifetime.mjs
         if: matrix.node == '22.x'
       - run: npm run typecheck
-      - run: npm pack --dry-run
+      - run: npm run test:package
   browsers:
     runs-on: ubuntu-latest
     timeout-minutes: 15

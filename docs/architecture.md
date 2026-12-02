@@ -117,3 +117,7 @@ Subscription handles and scrub sessions hold a small detachable cell. Unsubscrib
 ## Playlist DOM reconciliation
 
 The DOM view no longer detaches every playlist row during structural edits. It preserves keyed rows, removes missing items, finds the longest increasing subsequence of surviving DOM positions, and inserts or moves only the remaining rows in reverse target order. For pure permutations this minimizes the number of moved nodes. The existing focus and reentrant-destruction guards remain in place. Metadata changes remain linear scans; mounting still creates every row. The Chromium resource stress scenario asserts minimum moves against an independent oracle and checks 10,000-row insertion, removal and moves.
+
+## Installed consumer boundary
+
+The package exports the headless runtime, the optional view and the stylesheet. The stylesheet has an explicit side-effect-only type declaration so strict TypeScript consumers do not require a wildcard ambient CSS declaration. `npm run test:package` uses `npm pack`, installs the resulting archive in an isolated offline consumer, verifies the public runtime exports and SSR import safety, checks packaged stylesheet bytes, and typechecks the installed declaration surface using both NodeNext and Bundler resolution. The script runs in the Node CI matrix instead of relying on a pack dry run. The integration with Rector itself is a separate task.
