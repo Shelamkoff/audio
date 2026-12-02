@@ -60,7 +60,9 @@ with sync_playwright() as playwright:
     assert page.evaluate("row===document.querySelector('#first .audio-player__track')")
     first.get_by_role('button', name='Next track').click()
     page.wait_for_function("player.state.currentTrack.id==='b' && player.state.status==='playing'")
-    assert first.locator('[aria-current=true]').inner_text() == '2\nSecond track'
+    assert first.locator('[aria-current=true] .audio-player__track-title').inner_text() == 'Second track'
+    assert first.locator('[aria-current=true] .audio-player__track-icon').get_attribute('data-icon') == 'pause'
+    assert first.locator('[aria-current=true]').get_attribute('aria-label') == 'Pause: Second track'
     first.get_by_role('button', name='Pause', exact=True).click()
     assert page.evaluate("player.state.status==='paused'")
     first.get_by_role('button', name='Shuffle').click()

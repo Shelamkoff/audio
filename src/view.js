@@ -3,6 +3,7 @@ import { createTimelineGraphic, setControlIcon } from './view-graphics.js';
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./player.js').PlayerState} PlayerState */
+/** @typedef {import('./player.js').ScrubSession} ScrubSession */
 /** @typedef {import('./player.js').RepeatMode} RepeatMode */
 /** @typedef {{play:string,pause:string,previous:string,next:string,seek:string,buffered:string,volume:string,mute:string,unmute:string,rate:string,repeat:string,repeatOff:string,repeatAll:string,repeatOne:string,shuffle:string,playlist:string,empty:string,untitled:string,live:string,loading:string,buffering:string,error:string,region:string,more:string,errorAborted:string,errorNetwork:string,errorDecode:string,errorUnsupported:string,errorNotAllowed:string,errorUnknown:string}} PlayerLabels */
 /** @typedef {'auto'|'light'|'dark'} PlayerTheme */
@@ -87,21 +88,44 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const rate=element('select','audio-player__rate'); rate.setAttribute('aria-label',text.rate);
   const rates=[.5,.75,1,1.25,1.5,1.75,2];
   for (const value of rates) { const option=element('option'); option.value=String(value); option.textContent=value+'×'; rate.append(option); }
+  const rateWrap=element('div','audio-player__rate-wrap'); rateWrap.append(rate);
   const volumeGroup=element('div','audio-player__volume-group'); volumeGroup.append(mute,volume); settings.append(transport,shuffle,repeat,volumeGroup);
   const more=iconButton(text.more,'more'); more.setAttribute('aria-expanded','false');
-  utilities.append(rate); if (layout==='compact') { utilities.append(more); settings.hidden=true; }
+  utilities.append(rateWrap); if (layout==='compact') { utilities.append(more); settings.hidden=true; }
   primary.append(lead,main,utilities);
   const status=element('div','audio-player__status'); status.setAttribute('role','status'); status.hidden=true;
   const playlist=element('div','audio-player__playlist'); const listHeading=element('div','audio-player__list-heading'); listHeading.textContent=text.playlist;
   const list=element('ol','audio-player__list'); list.setAttribute('aria-label',text.playlist); playlist.append(listHeading,list);
   root.append(primary,settings,status); if (layout==='playlist') root.append(playlist);
   const abort=new (doc.defaultView?.AbortController ?? AbortController)(); const eventOptions={signal:abort.signal};
-  /** @type {Map<string,{item:HTMLLIElement,button:HTMLButtonElement,number:HTMLSpanElement,name:HTMLSpanElement,author:HTMLSpanElement}>} */ const rows=new Map();
+  /** @type {Map<string,{item:HTMLLIElement,button:HTMLButtonElement,icon:HTMLSpanElement,name:HTMLSpanElement,author:HTMLSpanElement,time:HTMLSpanElement,label:string}>} */ const rows=new Map();
   /** @type {PlayerState|null} */ let previousState=null;
   /** @type {string|null} */ let artworkUrl=null;
   /** @type {string|null} */ let selectedId=null;
   let disposed=false;
   let localError='';
+  /** @type {{pointerId:number,session:ScrubSession}|null} */ let gesture=null;
+  function detachGesture() {
+    const old=gesture; gesture=null;
+    if(old && seek.hasPointerCapture(old.pointerId)) seek.releasePointerCapture(old.pointerId);
+    delete seekArea.dataset.dragging;
+    return old;
+  }
+  /** @param {PointerEvent} event */
+  function pointerTime(event) {
+    const rect=seek.getBoundingClientRect();
+    const min=Number(seek.min), max=Number(seek.max);
+    return min+(max-min)*Math.max(0,Math.min(1,(event.clientX-rect.left)/Math.max(1,rect.width)));
+  }
+  /** @param {boolean} commit */
+  function finishGesture(commit) {
+    const old=detachGesture();
+    if(old)run(()=>commit?old.session.commit():old.session.cancel());
+  }
+  /** @param {HTMLInputElement} input @param {number} fraction */
+  function fillRange(input,fraction) {
+    input.style.setProperty('--_audio-range-value',Math.max(0,Math.min(1,fraction))*100+'%');
+  }
   /** @param {unknown} error */
   function onError(error) {
     if (disposed || (error && typeof error==='object' && 'name' in error && error.name==='AbortError')) return;
@@ -129,25 +153,25 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const focusedId=focused && list.contains(focused) && 'dataset' in focused ? /** @type {HTMLElement} */ (focused).dataset.trackId : undefined;
     const fragment=structural?doc.createDocumentFragment():null;
     const retained=new Set();
-    let index=0;
     for (const track of tracks) {
       let row=rows.get(track.id);
       if (!row) {
         const item=element('li'); const control=button('','audio-player__track'); control.dataset.trackId=track.id;
-        const number=element('span','audio-player__track-index'); number.setAttribute('aria-hidden','true');
+        const icon=element('span','audio-player__track-icon'); icon.setAttribute('aria-hidden','true'); setControlIcon(icon,'play');
         const label=element('span','audio-player__track-label'); const name=element('span','audio-player__track-title');
         const author=element('span','audio-player__track-artist'); label.append(name,author);
-        control.append(number,label); item.append(control);
-        row={item,button:control,number,name,author}; rows.set(track.id,row);
+        const time=element('span','audio-player__track-time'); time.hidden=true;
+        control.append(icon,label,time); item.append(control);
+        row={item,button:control,icon,name,author,time,label:''}; rows.set(track.id,row);
       }
       retained.add(track.id);
-      const position=String(++index), name=track.title||text.untitled, artist=track.artist||'';
-      if (row.number.textContent!==position) row.number.textContent=position;
+      const name=track.title||text.untitled, artist=track.artist||'';
       if (row.name.textContent!==name) row.name.textContent=name;
       if (row.author.textContent!==artist) row.author.textContent=artist;
       row.author.hidden=!artist;
-      const label=artist?name+' — '+artist:name;
-      if (row.button.getAttribute('aria-label')!==label) row.button.setAttribute('aria-label',label);
+      row.label=artist?name+' — '+artist:name;
+      const current=state.currentTrack?.id===track.id;
+      syncRow(track.id,current,current&&(state.status==='playing'||state.playPending),state.duration);
       if (fragment) fragment.append(row.item);
     }
     if (fragment) {
@@ -159,9 +183,22 @@ export function mountAudioPlayer(holder, player, options = {}) {
       }
     }
   }
+  /** @param {string} id @param {boolean} current @param {boolean} playing @param {number|null} seconds */
+  function syncRow(id,current,playing,seconds) {
+    const row=rows.get(id);if(!row)return;
+    if(current && row.button.getAttribute('aria-current')!=='true')row.button.setAttribute('aria-current','true');
+    else if(!current && row.button.hasAttribute('aria-current'))row.button.removeAttribute('aria-current');
+    setControlIcon(row.icon,playing?'pause':'play');
+    const label=(playing?text.pause:text.play)+': '+row.label;
+    if(row.button.getAttribute('aria-label')!==label)row.button.setAttribute('aria-label',label);
+    row.time.hidden=!current||seconds===null;
+    const value=current&&seconds!==null?formatTime(seconds):'';
+    if(row.time.textContent!==value)row.time.textContent=value;
+  }
   /** @param {PlayerState} state */
   function update(state) {
     if (disposed) return;
+    if(gesture && !gesture.session.active)detachGesture();
     const track=state.currentTrack, destroyed=state.status==='destroyed', available=track!==null && !destroyed;
     const playing=state.status==='playing'||state.playPending;
     if (previousState?.currentTrack!==track || previousState===null) {
@@ -180,18 +217,23 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const waveform=track?.waveform;
     const useWave=timelineMode==='waveform' && waveform!==undefined && canSeek && range!==undefined && state.duration!==null && state.duration>0 && range.start===0 && range.end>=state.duration;
     seekArea.dataset.timeline=useWave?'waveform':'progress';
-    graphic.update(useWave?waveform:undefined,useWave&&state.duration?state.currentTime/state.duration:0);
+    const position=state.scrubTime??state.currentTime;
+    graphic.update(useWave?waveform:undefined,useWave&&state.duration?position/state.duration:0);
     seek.disabled=!canSeek;
-    if (canSeek && range) {const end=useWave&&state.duration!==null?state.duration:range.end;seek.min=String(range.start);seek.max=String(end);seek.value=String(Math.max(range.start,Math.min(state.currentTime,end)));}
-    else {seek.min='0';seek.max='1';seek.value='0';}
-    elapsed.textContent=formatTime(state.currentTime); duration.textContent=state.isLive?text.live:formatTime(state.duration);
+    if (canSeek && range) {const end=useWave&&state.duration!==null?state.duration:range.end;seek.min=String(range.start);seek.max=String(end);seek.value=String(Math.max(range.start,Math.min(position,end)));fillRange(seek,(seek.valueAsNumber-range.start)/(end-range.start));}
+    else {seek.min='0';seek.max='1';seek.value='0';fillRange(seek,0);}
+    elapsed.textContent=formatTime(position); duration.textContent=state.isLive?text.live:formatTime(state.duration);
     seek.setAttribute('aria-valuetext',elapsed.textContent+' / '+duration.textContent);
     progress.max=state.duration!==null&&state.duration>0?state.duration:1;
     progress.value=Math.min(progress.max,state.buffered.reduce((sum,r)=>sum+Math.max(0,r.end-r.start),0));
     progress.hidden=useWave||state.duration===null||state.duration<=0||progress.value>=progress.max;
+    let bufferEnd=range?.start??0;
+    if(canSeek && range)for(const buffered of state.buffered){if(buffered.start>bufferEnd)break;bufferEnd=Math.max(bufferEnd,buffered.end);}
+    const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(Number(seek.max)-range.start))):0;
+    seek.style.setProperty('--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
     shuffle.disabled=destroyed; shuffle.setAttribute('aria-pressed',String(state.shuffle));
-    const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]); repeat.disabled=destroyed;
-    setControlIcon(mute,state.muted?'muted':'volume'); mute.title=state.muted?text.unmute:text.mute; mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);
+    const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]); repeat.dataset.active=String(state.repeat!=='off'); repeat.disabled=destroyed;
+    setControlIcon(mute,state.muted?'muted':'volume'); mute.title=state.muted?text.unmute:text.mute; mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);fillRange(volume,state.volume);
     rate.disabled=destroyed;
     if (!rates.includes(state.playbackRate)) {
       let option=rate.querySelector('option[data-custom]');
@@ -201,7 +243,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
     rate.value=String(state.playbackRate);
     if (layout==='playlist') {
       if (previousState?.playlist!==state.playlist) rebuildList(state);
-      if (selectedId!==track?.id) {if (selectedId!==null) rows.get(selectedId)?.button.removeAttribute('aria-current'); selectedId=track?.id??null; if (selectedId!==null) rows.get(selectedId)?.button.setAttribute('aria-current','true');}
+      if (selectedId!==track?.id) {if(selectedId!==null)syncRow(selectedId,false,false,null);selectedId=track?.id??null;}
+      if(selectedId!==null)syncRow(selectedId,true,playing,state.duration);
     }
     if (previousState?.status!==state.status || previousState?.error!==state.error) localError='';
     updateStatus(state); previousState=state;
@@ -210,8 +253,34 @@ export function mountAudioPlayer(holder, player, options = {}) {
   play.addEventListener('click',()=>run(()=>player.state.status==='playing'||player.state.playPending ? player.pause():player.play()),eventOptions);
   previous.addEventListener('click',()=>run(()=>player.previous()),eventOptions);
   next.addEventListener('click',()=>run(()=>player.next()),eventOptions);
-  seek.addEventListener('input',()=>run(()=>player.seek(seek.valueAsNumber)),eventOptions);
+  // Own pointer gestures so native range input does not seek on each movement.
+  // The range remains a native focusable control for keyboard/assistive input.
+  seek.addEventListener('pointerdown',event=>{
+    if(seek.disabled||!event.isPrimary||event.button!==0||gesture)return;
+    event.preventDefault();seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
+    try {
+      const session=player.beginScrub();
+      if(!session.active)return;
+      gesture={pointerId:event.pointerId,session};seekArea.dataset.dragging='true';
+      seek.setPointerCapture(event.pointerId);session.preview(pointerTime(event));
+    } catch(error){finishGesture(false);onError(error);}
+  },eventOptions);
+  seek.addEventListener('pointermove',event=>{
+    if(gesture?.pointerId!==event.pointerId)return;
+    try{gesture.session.preview(pointerTime(event));}catch(error){finishGesture(false);onError(error);}
+  },eventOptions);
+  seek.addEventListener('pointerup',event=>{
+    if(gesture?.pointerId!==event.pointerId)return;
+    try{gesture.session.preview(pointerTime(event));finishGesture(true);}catch(error){finishGesture(false);onError(error);}
+  },eventOptions);
+  seek.addEventListener('pointercancel',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
+  seek.addEventListener('lostpointercapture',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
+  doc.defaultView?.addEventListener('blur',()=>finishGesture(false),eventOptions);
+  seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;},eventOptions);
+  seek.addEventListener('input',()=>{if(!gesture)run(()=>player.seek(seek.valueAsNumber));},eventOptions);
   seek.addEventListener('keydown',event=>{
+    delete seekArea.dataset.pointer;
+    if(event.key==='Escape'&&gesture){event.preventDefault();finishGesture(false);return;}
     if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const min=Number(seek.min), max=Number(seek.max), value=seek.valueAsNumber;
     let target;
@@ -238,13 +307,13 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const row=target.closest('button[data-track-id]');
     if (!row || !list.contains(row)) return;
     const id=/** @type {HTMLButtonElement} */ (row).dataset.trackId;
-    if (id!==undefined) run(()=>player.play(id));
+    if (id!==undefined) run(()=>player.state.currentTrack?.id===id&&(player.state.status==='playing'||player.state.playPending)?player.pause():player.play(id));
   },eventOptions);
   const unsubscribe=player.subscribe(update);
   try { update(player.state); holder.append(root); }
   catch(error) { abort.abort();unsubscribe();root.remove();throw error; }
   /** @type {HTMLElement|null} */ let themeTarget=root;
-  /** @type {(()=>void)|null} */ let cleanup=()=>{disposed=true;abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;themeTarget=null;};
+  /** @type {(()=>void)|null} */ let cleanup=()=>{disposed=true;const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;themeTarget=null;};
   return Object.freeze({
     destroy(){const dispose=cleanup;cleanup=null;dispose?.();},
     /** @param {PlayerTheme} nextTheme */

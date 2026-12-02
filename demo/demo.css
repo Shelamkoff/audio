@@ -1,15 +1,20 @@
 :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+:root:has(#demo[data-theme="light"]) { color-scheme: light; }
+:root:has(#demo[data-theme="dark"]) { color-scheme: dark; }
 body { margin: 0; }
 main { width: min(680px, calc(100% - 32px)); margin: 40px auto; }
 h1 { margin: 0 0 8px; font-size: 1.8rem; line-height: 1.2; }
 h2 { font-size: .95rem; font-weight: 650; margin: 24px 0 10px; }
 p { line-height: 1.6; font-size: .9rem; margin: 0 0 12px; }
 .demo-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 8px 0; }
-.demo-settings select { font: inherit; margin-inline-start: 4px; padding: 6px; }
+.demo-settings select { font: inherit; margin-inline-start: 8px; padding: 8px 12px; min-height: 40px; border: 0; border-radius: 6px; color: CanvasText; background: color-mix(in srgb, CanvasText 9%, Canvas); }
+.demo-settings select:focus { outline: none; }
+.demo-settings select:focus-visible { box-shadow: inset 0 -3px 0 currentColor; }
 .demo-check { display: inline-flex; gap: 6px; align-items: center; }
-.demo-files { border-top: 1px solid GrayText; margin-top: 32px; }
+.demo-files { margin-top: 40px; }
 .file-label { display: grid; gap: 8px; margin: 12px 0; }
-.file-label input { max-width: 100%; }
+.file-label input { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; font: inherit; }
+.file-label input::file-selector-button { font: inherit; margin-inline-end: 8px; padding: 8px 12px; min-height: 40px; border: 0; border-radius: 6px; background: color-mix(in srgb, CanvasText 9%, Canvas); color: CanvasText; cursor: pointer; }
 #message:empty { display: none; }
 /* Host-scoped public tokens override the default palette for every view. */
 #demo[data-custom="true"] { --audio-accent: #006a60; --audio-on-accent: #fff; }

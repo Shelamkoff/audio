@@ -1,0 +1,167 @@
+"""Real native-media pointer scrubbing and rendered UX geometry checks."""
+import os
+import re
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from launch import launch_browser
+
+root = Path(__file__).resolve().parents[2]
+files = {name: (root / 'src' / name).read_text() for name in (
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view.js'
+)}
+html = (root / 'demo' / 'index.html').read_text()
+html = re.sub(r'<link rel="stylesheet"[^>]+>', '', html)
+html = re.sub(r'<script type="module"[^>]+></script>', '', html)
+
+
+def mount(page):
+    page.set_content(html)
+    page.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
+    page.add_style_tag(content=(root / 'demo' / 'demo.css').read_text())
+    page.evaluate(r'''async ({files, demo}) => {
+      const mediaPrototype=HTMLMediaElement.prototype;
+      const currentTime=Object.getOwnPropertyDescriptor(mediaPrototype,'currentTime');
+      window.writes=[];window.plays=0;
+      Object.defineProperty(mediaPrototype,'currentTime',{...currentTime,set(value){writes.push({value,paused:this.paused});return currentTime.set.call(this,value);}});
+      const nativePlay=mediaPrototype.play;
+      mediaPrototype.play=function(){window.nativeMedia=this;plays++;return nativePlay.call(this);};
+      const urls = {};
+      for (const [name, source] of Object.entries(files)) {
+        const linked=source.replace(/(from ['"])\.\/(.*?)['"]/g,(_,prefix,dependency)=>prefix+urls[dependency]+"'");
+        urls[name]=URL.createObjectURL(new Blob([linked],{type:'text/javascript'}));
+      }
+      const linked=demo.replace(/(from ['"])\.\.\/src\/(.*?)['"]/g,(_,prefix,dependency)=>prefix+urls[dependency]+"'");
+      const moduleUrl=URL.createObjectURL(new Blob([linked+'\nexport {player,views};'],{type:'text/javascript'}));
+      const {player,views}=await import(moduleUrl);window.player=player;window.views=views;
+    }''', {'files':files, 'demo':(root / 'demo' / 'demo.js').read_text()})
+    page.wait_for_function("player.state.status==='ready' && document.querySelector('#compact [data-timeline=waveform]')")
+
+
+def center(rect):
+    return rect['y'] + rect['height'] / 2
+
+
+def drag_start(page, slider, start_fraction=.25):
+    slider.scroll_into_view_if_needed()
+    box = slider.bounding_box()
+    y = center(box)
+    page.mouse.move(box['x'] + box['width'] * start_fraction, y)
+    page.mouse.down()
+    return box, y
+
+
+with sync_playwright() as playwright:
+    browser = launch_browser(playwright)
+    page = browser.new_page(viewport={'width': 900, 'height': 1100}, color_scheme='dark')
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    mount(page)
+    compact = page.locator('#compact')
+    standard = page.locator('#standard')
+    expanded = page.locator('#expanded')
+    # Exact centerlines, borderlessness, usable hit areas and row geometry.
+    for scheme in ['dark', 'light']:
+        page.locator('#theme').select_option(scheme)
+        assert page.evaluate('getComputedStyle(document.documentElement).colorScheme')==scheme
+        for width in [320, 360, 480, 900, 1200]:
+            page.set_viewport_size({'width':width,'height':1100})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (scheme,width)
+            for view in (compact,standard,expanded):
+                play = view.locator('.audio-player__button--primary')
+                seek_area = view.locator('.audio-player__seek-area')
+                visual = view.locator('.audio-player__waveform:visible')
+                target = visual if visual.count() else seek_area
+                assert abs(center(play.bounding_box())-center(target.bounding_box()))<=.75, (scheme,width,view)
+                assert play.bounding_box()['width']>=44 and play.bounding_box()['height']>=44
+                assert view.locator('.audio-player__seek').bounding_box()['height']>=44
+                assert view.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).borderTopWidth')=='0px'
+                assert view.locator('.audio-player__rate').evaluate('(e)=>getComputedStyle(e).borderTopWidth')=='0px'
+            for row in expanded.locator('.audio-player__track').all():
+                assert row.bounding_box()['height']>=56
+                assert row.evaluate('(e)=>getComputedStyle(e).borderTopWidth')=='0px'
+    page.set_viewport_size({'width':900,'height':1100})
+    page.locator('#theme').select_option('dark')
+    # Inspect the actual custom progress track in Chromium and Firefox.
+    rail = standard.locator('.audio-player__seek')
+    # WebKit/Chromium may expose the host style through pseudo getComputedStyle;
+    # the explicit CSS tokens are separately checked and screenshots inspected.
+    assert rail.evaluate('(e)=>getComputedStyle(e).getPropertyValue("--_audio-rail-height").trim()') == '6px'
+    assert rail.evaluate('(e)=>getComputedStyle(e).appearance')=='none'
+    # For both timeline modes, perform a real mouse drag while native media plays.
+    for view in (compact,standard):
+        page.evaluate('player.seek(1)')
+        compact.get_by_role('button',name='Play',exact=True).click()
+        page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
+        page.evaluate('writes.length=0;window.beforePlays=plays')
+        slider=view.get_by_role('slider',name='Seek')
+        box,y=drag_start(page,slider)
+        assert page.evaluate("nativeMedia.paused && player.state.status==='paused' && player.state.scrubTime!==null")
+        stopped=page.evaluate('player.state.currentTime')
+        page.mouse.move(box['x']+box['width']*.75,y,steps=25)
+        assert page.evaluate('writes.length===0 && nativeMedia.paused && plays===beforePlays')
+        assert abs(page.evaluate('player.state.currentTime')-stopped)<.08
+        assert abs(page.evaluate('player.state.scrubTime')-9)<.2
+        for other in (compact,standard,expanded):
+            assert abs(float(other.get_by_role('slider',name='Seek').input_value())-9)<.2
+        assert view.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e).outlineStyle')=='none'
+        assert view.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e,"::after").content')=='none'
+        page.mouse.up()
+        page.wait_for_function("player.state.status==='playing' && !player.state.playPending && player.state.scrubTime===null")
+        assert page.evaluate('writes.length===1 && writes[0].paused && plays===beforePlays+1'), page.evaluate('writes')
+        compact.get_by_role('button',name='Pause',exact=True).click()
+        assert abs(page.evaluate('player.state.currentTime')-9)<.5
+    # Paused click performs a single seek and does not restart playback.
+    page.evaluate('writes.length=0;window.beforePlays=plays')
+    slider=standard.get_by_role('slider',name='Seek')
+    box=slider.bounding_box();slider.click(position={'x':box['width']*.25,'y':box['height']/2})
+    assert page.evaluate("writes.length===1 && writes[0].paused && plays===beforePlays && player.state.status==='paused'")
+    assert abs(page.evaluate('player.state.currentTime')-3)<.2
+    # Escape cancels a real drag without committing, even after pointerup.
+    compact.get_by_role('button',name='Play',exact=True).click()
+    page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
+    page.evaluate('writes.length=0;window.beforePlays=plays')
+    box,y=drag_start(page,compact.get_by_role('slider',name='Seek'))
+    page.mouse.move(box['x']+box['width']*.8,y,steps=10)
+    page.keyboard.press('Escape');page.mouse.up()
+    page.wait_for_function("player.state.status==='playing' && player.state.scrubTime===null")
+    assert page.evaluate('writes.length===0 && plays===beforePlays+1')
+    compact.get_by_role('button',name='Pause',exact=True).click()
+    # Keyboard cue is retained, no rectangular outline.
+    seek=compact.get_by_role('slider',name='Seek');seek.focus();page.keyboard.press('Home')
+    assert compact.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e,"::after").content') != 'none'
+    assert compact.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e).outlineStyle')=='none'
+    # Current row toggles playback rather than restarting the same source.
+    current=expanded.locator('[aria-current=true]')
+    current.click();page.wait_for_function("player.state.status==='playing'")
+    assert current.locator('.audio-player__track-icon').get_attribute('data-icon')=='pause'
+    current.click();assert page.evaluate("player.state.status==='paused'")
+    # Superseding a drag with an explicit track change may not seek or resume it.
+    page.evaluate('writes.length=0;window.beforePlays=plays')
+    box,y=drag_start(page,compact.get_by_role('slider',name='Seek'))
+    page.mouse.move(box['x']+box['width']*.6,y,steps=10)
+    page.evaluate("player.select('demo-1')")
+    page.mouse.up();page.wait_for_function("player.state.status==='ready' && player.state.currentTrack.id==='demo-1'")
+    assert page.evaluate('writes.length===0 && plays===beforePlays && player.state.scrubTime===null')
+    # 200% root text size + long text/labels: no lost content or page overflow.
+    page.evaluate("document.documentElement.style.fontSize='200%';player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,title:'A very long title with a long unbroken identifier '+ 'x'.repeat(60)}))")
+    page.set_viewport_size({'width':320,'height':1100})
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    assert page.evaluate('[...document.querySelectorAll(".audio-player")].every(e=>e.scrollWidth<=e.clientWidth+1)')
+    page.evaluate("document.documentElement.style.fontSize='';player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,title:'Slow phrases'}));player.seek(6)")
+    page.set_viewport_size({'width':900,'height':1100})
+    page.evaluate('document.activeElement?.blur();window.scrollTo(0,0)')
+    if os.environ.get('AUDIO_DARK_SCREENSHOT'):page.screenshot(path=os.environ['AUDIO_DARK_SCREENSHOT'],full_page=True)
+    page.locator('#theme').select_option('light');page.evaluate('document.activeElement?.blur();window.scrollTo(0,0)')
+    if os.environ.get('AUDIO_LIGHT_SCREENSHOT'):page.screenshot(path=os.environ['AUDIO_LIGHT_SCREENSHOT'],full_page=True)
+    assert not errors, errors
+    page.evaluate('views.forEach(v=>v.destroy());player.destroy()')
+    # Real touch tap on the transparent range must use the same transaction.
+    touch=browser.new_page(viewport={'width':360,'height':900},has_touch=True)
+    mount(touch)
+    seek=touch.locator('#compact').get_by_role('slider',name='Seek');seek.scroll_into_view_if_needed();box=seek.bounding_box()
+    touch.touchscreen.tap(box['x']+box['width']*.6,center(box))
+    assert touch.evaluate('writes.length===1 && player.state.scrubTime===null && plays===0')
+    assert abs(touch.evaluate('player.state.currentTime')-7.2)<.3
+    touch.evaluate('views.forEach(v=>v.destroy());player.destroy()')
+    print('PASS: real scrubbing writes, pause/resume, cancel, shared preview, styled progress, centerlines, spacing, 320px reflow, touch tap and keyboard focus')
+    browser.close()

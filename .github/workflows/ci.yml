@@ -54,6 +54,7 @@ jobs:
       - run: npm run build:pages
       - run: python test/browser/smoke.py
       - run: python test/browser/view.py
+      - run: python test/browser/scrub.py
       - run: python test/browser/waveform.py
       - run: python test/browser/loader.py
       - run: python test/browser/pages_network.py

@@ -11,7 +11,7 @@ const icons = {
   more: {filled:'M5 10.5A1.5 1.5 0 1 0 5 13.5A1.5 1.5 0 1 0 5 10.5ZM12 10.5A1.5 1.5 0 1 0 12 13.5A1.5 1.5 0 1 0 12 10.5ZM19 10.5A1.5 1.5 0 1 0 19 13.5A1.5 1.5 0 1 0 19 10.5Z'}
 };
 
-/** @param {HTMLButtonElement} button @param {ControlIcon} icon */
+/** @param {HTMLElement} button @param {ControlIcon} icon */
 export function setControlIcon(button, icon) {
   if (button.dataset.icon === icon) return;
   const doc = button.ownerDocument;

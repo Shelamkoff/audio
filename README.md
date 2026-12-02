@@ -63,6 +63,21 @@ const playlist = new Playlist([{ id: 'voice', src: '/voice.wav', waveform }]);
 
 The helper scans equally sized, nonempty Float32Array channels and clips amplitudes above 1. It produces at most the requested number of bins (default 96) and does not retain PCM. It does not fetch or decode audio, so the host can use precomputed peaks or decode its own files. The view falls back to a native seek bar when peaks are absent or a finite, fully seekable duration is not available. No fake waveform is drawn. Keyboard and pointer seeking use the same accessible native range input in both modes. Arrow keys move by five seconds, Home/End reach the available range boundaries, and Page Up/Down move by ten percent.
 
+### Transactional seeking
+
+Both timelines pause the underlying media at pointer-down, update a shared preview during dragging, perform one seek on pointer-up, and resume only if the previous play intent is still current. Escape, pointer cancellation and view disposal discard the preview. An explicit transport command supersedes stale gestures. The actual media position remains available as `state.currentTime`; the preview is `state.scrubTime` (null when inactive).
+
+Headless consumers may use the same contract:
+
+```js
+const session = player.beginScrub();
+session.preview(12);
+session.preview(20);
+await session.commit(); // or await session.cancel()
+```
+
+Stale sessions are inactive and have no further effect. Seeking to the exact end does not restart the recording. See the [interaction and UX checklist](docs/ui-checklist.md).
+
 ### Automatic waveform analysis (opt-in)
 
 ```js
@@ -106,7 +121,11 @@ Public CSS custom properties inherit from the host container or can be set direc
 | Actions | `--audio-accent`, `--audio-on-accent`, `--audio-focus`, `--audio-disabled-opacity` |
 | Waveform and buffer | `--audio-wave-unplayed`, `--audio-wave-played`, `--audio-playhead`, `--audio-playhead-width`, `--audio-wave-height`, `--audio-buffer-color`, `--audio-buffer-track` |
 | Shape and layout | `--audio-radius`, `--audio-border-width`, `--audio-gap`, `--audio-padding`, `--audio-control-size`, `--audio-control-radius`, `--audio-play-radius`, `--audio-icon-size`, `--audio-artwork-size`, `--audio-artwork-radius`, `--audio-list-max-height` |
+| Progress and volume | `--audio-progress-track`, `--audio-progress-fill`, `--audio-progress-thumb`, `--audio-progress-height`, `--audio-progress-thumb-size`, `--audio-volume-height`, `--audio-volume-thumb-size` |
+| Playlist | `--audio-track-selected-bg`, `--audio-track-height`, `--audio-track-radius` |
 | Typography | `--audio-font-family`, `--audio-font-size`, `--audio-line-height`, `--audio-title-size`, `--audio-secondary-size`, `--audio-time-size` |
+
+Containers and rows have no borders by default. Set `--audio-border-width` and `--audio-border` to opt into an outer border. Pointer focus is unboxed; keyboard focus has a visible underline. The speed selector uses a styled closed control and the native operating-system option popup.
 
 Keep foreground/background pairs readable when supplying a custom palette; set both accent and on-accent colors. Keep controls large enough for keyboard and touch users. Tokens beginning with `--_audio-` are internal implementation details, not public customization points.
 
@@ -137,11 +156,12 @@ pip install playwright==1.57.0
 python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
+python test/browser/scrub.py
 python test/browser/waveform.py
 python test/browser/loader.py
 ```
 
-Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The four offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The five offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 
