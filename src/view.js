@@ -107,12 +107,32 @@ export function mountAudioPlayer(holder, player, options = {}) {
   /** @type {string|null} */ let selectedId=null;
   let disposed=false;
   let localError='';
+  let startingScrub=false,startCancelled=false;
   /** @type {{pointerId:number,session:ScrubSession}|{pointerId:null,session:ScrubSession,keys:Set<string>}|null} */ let gesture=null;
   function detachGesture() {
+    if(startingScrub)startCancelled=true;
     const old=gesture; gesture=null;
     if(old && old.pointerId!==null && seek.hasPointerCapture(old.pointerId)) seek.releasePointerCapture(old.pointerId);
     delete seekArea.dataset.dragging;
     return old;
+  }
+  function canStartScrub() {
+    return !disposed&&!seek.disabled&&seek.isConnected&&seek.matches(':focus');
+  }
+  /** @returns {ScrubSession|null} */
+  function startScrub() {
+    if(startingScrub||!canStartScrub())return null;
+    startingScrub=true;startCancelled=false;
+    try {
+      const session=player.beginScrub();
+      // beginScrub synchronously notifies application listeners before it
+      // returns its handle. Blur, removal or destruction can occur there.
+      if(!session.active)return null;
+      if(startCancelled||!canStartScrub()) {
+        void session.cancel().catch(onError);return null;
+      }
+      return session;
+    } finally {startingScrub=false;startCancelled=false;}
   }
   /** @param {PointerEvent} event */
   function pointerTime(event) {
@@ -147,12 +167,16 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if (status.textContent!==message) status.textContent=message;
     status.hidden=message==='';
   }
+  function treeFocus() {
+    const tree=list.getRootNode();
+    return 'activeElement' in tree?/** @type {Document|ShadowRoot} */ (tree).activeElement:null;
+  }
   /** @param {PlayerState} state */
   function rebuildList(state) {
     const oldTracks=previousState?.playlist.tracks;
     const tracks=state.playlist.tracks;
     const structural=!oldTracks || oldTracks.length!==tracks.length || tracks.some((track,i)=>track.id!==oldTracks[i]?.id);
-    const focused=doc.activeElement;
+    const focused=treeFocus(), documentFocus=doc.activeElement;
     const focusedId=focused && list.contains(focused) && 'dataset' in focused ? /** @type {HTMLElement} */ (focused).dataset.trackId : undefined;
     const fragment=structural?doc.createDocumentFragment():null;
     const retained=new Set();
@@ -175,14 +199,22 @@ export function mountAudioPlayer(holder, player, options = {}) {
       row.label=artist?name+' — '+artist:name;
       const current=state.currentTrack?.id===track.id;
       syncRow(track.id,current,current&&(state.status==='playing'||state.playPending),state.duration);
-      if (fragment) fragment.append(row.item);
+      if (fragment) { fragment.append(row.item); if(disposed)return; }
     }
     if (fragment) {
       for (const id of rows.keys()) if (!retained.has(id)) rows.delete(id);
       list.replaceChildren(fragment);
-      if (focusedId) {
-        const selected=state.currentTrack?.id;
-        (rows.get(focusedId)?.button ?? (selected===undefined?undefined:rows.get(selected)?.button) ?? play).focus({preventScroll:true});
+      if (focusedId && !disposed && state.status!=='destroyed') {
+        const currentFocus=treeFocus(), outerFocus=doc.activeElement;
+        // Restore only focus lost through moving/removing a row. Do not steal
+        // focus that a synchronous host blur handler moved to another control.
+        const lost=!currentFocus||currentFocus===doc.body||currentFocus===doc.documentElement;
+        const outerLost=!outerFocus||outerFocus===documentFocus||outerFocus===doc.body||outerFocus===doc.documentElement;
+        if(lost&&outerLost) {
+          const selected=state.currentTrack?.id;
+          const target=rows.get(focusedId)?.button ?? (selected===undefined?undefined:rows.get(selected)?.button) ?? (play.disabled?rate.trigger:play);
+          target.focus({preventScroll:true});
+        }
       }
     }
   }
@@ -218,6 +250,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const range=state.seekable.length===1 ? state.seekable[0] : undefined;
     const canSeek=available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error';
     if(gesture && !canSeek)finishGesture(false);
+    if(disposed)return;
     const waveform=track?.waveform;
     const useWave=timelineMode==='waveform' && waveform!==undefined && canSeek && range!==undefined && state.duration!==null && state.duration>0 && range.start===0 && range.end>=state.duration;
     seekArea.dataset.timeline=useWave?'waveform':'progress';
@@ -243,8 +276,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
       const value=String(state.playbackRate);
       rate.update(rates.includes(state.playbackRate)?rateOptions:[...rateOptions,{value,label:value+'×'}].sort((a,b)=>Number(a.value)-Number(b.value)),value,destroyed);
     }
+    if(disposed)return;
     if (layout==='playlist') {
       if (previousState?.playlist!==state.playlist) rebuildList(state);
+      if(disposed)return;
       if (selectedId!==track?.id) {if(selectedId!==null)syncRow(selectedId,false,false,null);selectedId=track?.id??null;}
       if(selectedId!==null)syncRow(selectedId,true,playing,state.duration);
     }
@@ -262,8 +297,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if(!event.isPrimary||gesture){event.preventDefault();return;}
     event.preventDefault();seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
     try {
-      const session=player.beginScrub();
-      if(!session.active)return;
+      const session=startScrub();
+      if(!session)return;
       gesture={pointerId:event.pointerId,session};seekArea.dataset.dragging='true';
       seek.setPointerCapture(event.pointerId);session.preview(pointerTime(event));
     } catch(error){finishGesture(false);onError(error);}
@@ -302,8 +337,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if(!gesture && event.repeat)return; // A canceled held key must not restart.
     try {
       if(!gesture) {
-        const session=player.beginScrub();
-        if(!session.active)return;
+        const session=startScrub();
+        if(!session)return;
         gesture={pointerId:null,session,keys:new Set()};
         seekArea.dataset.dragging='true';
       }

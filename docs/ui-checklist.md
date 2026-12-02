@@ -41,3 +41,7 @@ Playback speed and the demo theme use the same controlled select-only combobox. 
 When supported, an open selector observes its trigger's intersection with the viewport and ancestor clipping regions. It closes without committing when the trigger becomes fully clipped; partial visibility does not dismiss it. The visibility observer is released on close or destruction. `test/browser/choice_visibility.py` covers both the native popover and the inline fallback.
 
 References: [WAI-ARIA APG select-only combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/), [Popover API](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using).
+
+## Embedded view lifecycle
+
+Playlist focus restoration uses the owning document or ShadowRoot, including closed shadow roots. Removing a focused row moves focus to the selected surviving row, or to the playback speed control if the playlist is empty. Restoration never overrides an explicit focus change by the host. A scrub handle returned after a synchronous notification may already have lost its owner or focus; such a gesture is canceled, preserving the original play intent. `test/browser/view_lifecycle.py` exercises these cases using real browser focus, native audio, pointer and keyboard events and multiple views. The scenario uses minimal fixture geometry, not a visual regression baseline.

@@ -1,0 +1,149 @@
+"""Real DOM/media lifecycle regressions, including closed shadow roots."""
+import base64
+import io
+from pathlib import Path
+import wave
+from playwright.sync_api import sync_playwright
+from launch import launch_browser
+
+root = Path(__file__).resolve().parents[2]
+files = {name: (root / 'src' / name).read_text() for name in (
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js',
+    'index.js', 'view-graphics.js', 'view-choice.js', 'view.js'
+)}
+fixture = io.BytesIO()
+with wave.open(fixture, 'wb') as audio:
+    audio.setnchannels(1); audio.setsampwidth(2); audio.setframerate(8000)
+    audio.writeframes(bytes(8000 * 2 * 30))
+
+with sync_playwright() as playwright:
+    browser = launch_browser(playwright)
+    page = browser.new_page(viewport={'width': 800, 'height': 850})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_content('<button id="outside">Outside</button><main id="host"></main>')
+    page.evaluate(r'''async ({files, wav})=>{
+      const urls={};
+      for(const [name,source] of Object.entries(files)){
+        const linked=source.replace(/(from ['"])\.\/(.*?)['"]/g,(_,prefix,dependency)=>prefix+urls[dependency]+"'");
+        urls[name]=URL.createObjectURL(new Blob([linked],{type:'text/javascript'}));
+      }
+      const {Playlist,createAudioPlayer}=await import(urls['index.js']);
+      const {mountAudioPlayer}=await import(urls['view.js']);
+      for(const url of Object.values(urls))URL.revokeObjectURL(url);
+      window.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(wav),c=>c.charCodeAt(0))],{type:'audio/wav'}));
+      window.reset=shadow=>{
+        window.view?.destroy();window.player?.destroy();
+        document.querySelector('#host').replaceChildren();
+        const wrapper=document.createElement('div');document.querySelector('#host').append(wrapper);
+        window.scope=shadow?wrapper.attachShadow({mode:'closed'}):document;
+        const holder=document.createElement('div');(shadow?scope:wrapper).append(holder);
+        window.player=createAudioPlayer({playlist:new Playlist(['a','b','c'].map(id=>({id,src,title:id,waveform:[.2,.7]})))});
+        const style=document.createElement('style');style.textContent=`
+          .audio-player svg{width:20px;height:20px}
+          .audio-player__waveform{height:20px}
+          .audio-player__seek-area{position:relative;width:240px;height:44px}
+          .audio-player__seek{width:240px;height:44px;position:absolute;inset:0}
+          .audio-player__progress-rail{width:220px;height:6px}
+          .audio-player__track{display:flex;align-items:center;min-height:32px}
+          .audio-player [hidden]{display:none!important}
+        `;holder.append(style);
+        window.mountView=mountAudioPlayer;window.holder=holder;
+        window.view=mountAudioPlayer(holder,player);
+        window.root=holder.querySelector('.audio-player');
+        window.seek=root.querySelector('.audio-player__seek');
+        window.row=id=>root.querySelector('[data-track-id="'+id+'"]');
+        window.outside=document.querySelector('#outside');
+      };
+    }''', {'files': files, 'wav': base64.b64encode(fixture.getvalue()).decode()})
+
+    def reset(shadow=False):
+        page.evaluate('reset', shadow)
+        page.wait_for_function("player.state.status==='ready' && !seek.disabled")
+
+    # Focus is relative to the owning tree, not necessarily document.
+    reset(True)
+    page.evaluate("window.focused=row('b');focused.focus();player.setPlaylist(player.state.playlist.withMovedTrack('b',0))")
+    assert page.evaluate("row('b')===focused && scope.activeElement===focused"), 'shadow focus lost on reorder'
+    page.evaluate("player.setPlaylist(player.state.playlist.withoutTrack('b'))")
+    assert page.evaluate("scope.activeElement===row('a')"), 'shadow focus lost on removal'
+    page.evaluate("player.setPlaylist(player.state.playlist.withoutTrack('c').withoutTrack('a'))")
+    assert page.evaluate("scope.activeElement===root.querySelector('.audio-player__rate')"), 'empty playlist has no focus fallback'
+
+    # Focus inside closed roots also owns ordinary keyboard seeking.
+    reset(True)
+    page.evaluate('seek.focus()')
+    page.keyboard.press('ArrowRight')
+    assert page.evaluate('player.state.scrubTime===null && Math.abs(player.state.currentTime-5)<.2')
+
+    # Do not restore a moved row over an explicit focus change by the host.
+    # Chromium dispatches blur when moving a focused node; other engines may
+    # preserve the focus or not dispatch blur. Assert the contract when fired.
+    reset()
+    page.evaluate("window.redirected=false;row('b').focus();row('b').addEventListener('blur',()=>{redirected=true;outside.focus();},{once:true});player.setPlaylist(player.state.playlist.withMovedTrack('b',0))")
+    assert page.evaluate("!redirected||document.activeElement===outside"), 'focus restoration stole host focus'
+
+    # beginScrub publishes synchronously. A host may destroy the view or move
+    # focus while the session handle is still being returned to its caller.
+    for mode in ('destroy', 'blur'):
+        reset()
+        page.get_by_role('button', name='Play', exact=True).click()
+        page.wait_for_function("player.state.status==='playing'&&!player.state.playPending")
+        page.evaluate("seek.focus()")
+        page.evaluate('''mode=>{
+          const off=player.subscribe(state=>{
+            if(state.scrubTime===null)return;
+            off();if(mode==='destroy')view.destroy();else outside.focus();
+          });
+        }''', mode)
+        page.keyboard.down('ArrowRight');page.keyboard.up('ArrowRight')
+        assert page.evaluate('player.state.scrubTime===null'), 'orphaned keyboard scrub: '+mode
+        page.wait_for_function("player.state.status==='playing'&&!player.state.playPending")
+        if mode=='blur':
+            assert page.evaluate('document.activeElement===outside')
+            assert not page.locator('.audio-player__seek-area').get_attribute('data-dragging')
+        else:
+            assert page.locator('.audio-player').count()==0
+        page.evaluate('player.pause()')
+
+    # The same race exists on actual pointerdown, before capture is installed.
+    for mode in ('destroy','blur'):
+        reset()
+        page.get_by_role('button',name='Play',exact=True).click()
+        page.wait_for_function("player.state.status==='playing'&&!player.state.playPending")
+        page.evaluate('''mode=>{
+          const off=player.subscribe(state=>{
+            if(state.scrubTime===null)return;
+            off();if(mode==='destroy')view.destroy();else outside.focus();
+          });
+        }''',mode)
+        box=page.get_by_role('slider',name='Seek').bounding_box()
+        page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)
+        page.mouse.down();page.mouse.up()
+        assert page.evaluate('player.state.scrubTime===null'), 'orphaned pointer scrub: '+mode
+        page.wait_for_function("player.state.status==='playing'&&!player.state.playPending")
+        if mode=='blur':assert page.evaluate('document.activeElement===outside')
+        page.evaluate('player.pause()')
+
+    # Focus itself can invoke host callbacks before pointerdown starts scrub.
+    reset()
+    page.evaluate("seek.addEventListener('focus',()=>view.destroy(),{once:true});window.savedSeek=seek")
+    page.get_by_role('slider', name='Seek').click()
+    assert page.evaluate('player.state.scrubTime===null && !savedSeek.isConnected')
+    assert page.evaluate("player.state.status==='ready'")
+
+    # A canceled gesture in one view must not leave the surviving view stale.
+    reset()
+    page.evaluate("""window.secondHolder=document.createElement('div');document.querySelector('#host').append(secondHolder);window.second=mountView(secondHolder,player,{layout:'standard'});seek.focus();window.current=player.state.currentTime""")
+    page.keyboard.down('ArrowRight')
+    assert page.evaluate('player.state.scrubTime!==null && player.state.currentTime===current')
+    assert page.evaluate("Number(secondHolder.querySelector('.audio-player__seek').value)===player.state.scrubTime")
+    page.evaluate('view.destroy()')
+    page.keyboard.up('ArrowRight')
+    assert page.evaluate('player.state.scrubTime===null && player.state.currentTime===current')
+    assert page.evaluate("Number(secondHolder.querySelector('.audio-player__seek').value)===current")
+    page.evaluate('second.destroy();player.destroy();URL.revokeObjectURL(src)')
+    assert not errors, errors
+    print('PASS: closed-shadow focus, empty fallback, reentrant scrub cancellation, detached gesture and teardown')
+    browser.close()

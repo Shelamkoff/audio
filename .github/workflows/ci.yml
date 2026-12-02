@@ -58,6 +58,7 @@ jobs:
       - run: npm run build:pages
       - run: python test/browser/smoke.py
       - run: python test/browser/view.py
+      - run: python test/browser/view_lifecycle.py
       - run: python test/browser/scrub.py
       - run: python test/browser/choice.py
       - run: python test/browser/choice_lifecycle.py
