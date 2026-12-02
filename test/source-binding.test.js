@@ -96,3 +96,23 @@ test('disposing the binding from a waveform accessor prevents publication',async
   try{await tick();assert.equal(player.state.currentTrack.waveform,undefined);}
   finally{off();player.destroy();}
 });
+
+test('resolved artwork changes notify views without reloading an unchanged audio source',()=>{
+  const {player,media,setBase}=fixture();
+  const playlist=new Playlist([{id:'a',src:'https://example.test/voice.wav',artwork:'cover.png'}]);
+  try{
+    player.setPlaylist(playlist);
+    const loads=media.loads,track=player.state.currentTrack,seen=[];
+    assert.equal(player.state.currentArtwork,'https://example.test/one/cover.png');
+    const off=player.subscribe(state=>seen.push(state.currentArtwork));
+    setBase('https://example.test/two/');player.setPlaylist(playlist);
+    assert.equal(player.state.currentTrack,track);
+    assert.equal(player.state.currentArtwork,'https://example.test/two/cover.png');
+    assert.equal(media.loads,loads);
+    assert.deepEqual(seen,['https://example.test/two/cover.png']);
+    player.setPlaylist(playlist.withUpdatedTrack({...track,artwork:undefined}));
+    assert.equal(player.state.currentArtwork,null);assert.equal(media.loads,loads);
+    off();
+  }finally{player.destroy();}
+  assert.equal(player.state.currentArtwork,null);
+});

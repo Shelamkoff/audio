@@ -1,4 +1,3 @@
-import { resolveMediaUrl } from './playlist.js';
 import { createTimelineGraphic, setControlIcon } from './view-graphics.js';
 import { createChoice } from './view-choice.js';
 
@@ -342,10 +341,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
       setText(title,track ? track.title || text.untitled : text.empty);
       setText(artist,track ? [track.artist,track.album].filter(Boolean).join(' · ') : '');
       setHidden(artist,!artist.textContent);
-      let url=null;
-      if (showArtwork && track?.artwork) { try {url=resolveMediaUrl(track.artwork,doc.baseURI);} catch { /* invalid for this document */ } }
-      if (url!==artworkUrl) { artworkUrl=url; artwork.hidden=url===null; if (url===null) artwork.removeAttribute('src'); else artwork.src=url; }
     }
+    const url=showArtwork?state.currentArtwork:null;
+    if (url!==artworkUrl) { artworkUrl=url; artwork.hidden=url===null; if (url===null) artwork.removeAttribute('src'); else artwork.src=url; }
     updateIcon(play,playing?text.pause:text.play,playing?'pause':'play'); setDisabled(play,!available);
     setDisabled(more,destroyed);
     setDisabled(previous,!state.canPrevious||destroyed);setDisabled(next,!state.canNext||destroyed);

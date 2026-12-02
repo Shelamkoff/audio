@@ -45,7 +45,7 @@ Snapshots are immutable. Read the initial state through `player.state`; `subscri
 | `showArtwork` | boolean | false |
 | `labels` | partial `PlayerLabels` (including playback errors) | English |
 
-Compact mode exposes playback, timeline and speed directly; its More controls button expands track navigation, shuffle, repeat and volume. Standard mode shows those controls without the playlist; playlist mode also shows track rows. Multiple views may subscribe to one player; destroying a view does not destroy its controller. Playback, seek and volume retain native button/range semantics. Playback speed uses a custom controlled select-only combobox with keyboard and touch support. Track content is rendered as text.
+Compact mode exposes playback, timeline and speed directly; its More controls button expands track navigation, shuffle, repeat and volume. Standard mode shows those controls without the playlist; playlist mode also shows track rows. Multiple views may subscribe to one player; destroying a view does not destroy its controller. Playback, seek and volume retain native button/range semantics. Playback speed uses a custom controlled select-only combobox with keyboard and touch support. Track content is rendered as text. `state.currentArtwork` is the validated absolute artwork URL (or null) from the controller's resolution base. All views, including views mounted in another document, use it when `showArtwork` is enabled. Revalidating an artwork-only change publishes a new snapshot without restarting audio.
 
 ### Real waveform data
 
@@ -166,7 +166,7 @@ node --expose-gc scripts/check-core-lifetime.mjs
 
 Coverage thresholds for the aggregate headless modules are 95% lines, 90% branches and 90% functions. The report lists each module separately; DOM view and selector code are covered by browser scenarios, not by this headless measurement.
 
-The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 43 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC lifetime check verifies that retained inactive handles and pending canceled providers do not retain destroyed controllers/media. It is a Node-specific reachability stress check.
+The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 44 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC lifetime check verifies that retained inactive handles and pending canceled providers do not retain destroyed controllers/media. It is a Node-specific reachability stress check.
 
 Browser integration checks (optional Python Playwright dependency; use the CI-pinned version):
 

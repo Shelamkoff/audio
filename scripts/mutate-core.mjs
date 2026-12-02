@@ -10,7 +10,8 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const mutants=[
   ['player.js','reuse sources across a changed base','sameBase?this.#urls:undefined','this.#urls'],
   ['player.js','reuse a replaced audio URL','cached && cached.src===track.src?cached.url','cached?cached.url'],
-  ['player.js','skip updated artwork validation','if(track.artwork!==undefined && cached?.artwork!==track.artwork)resolveMediaUrl(track.artwork,base);',''],
+  ['player.js','skip updated artwork validation','cached.artworkUrl:resolveMediaUrl(track.artwork,base);','cached.artworkUrl:track.artwork;'],
+  ['player.js','omit resolved artwork from the snapshot','currentArtwork:track?this.#urls.get(track.id)?.artworkUrl??null:null','currentArtwork:null'],
   ['player.js','ignore range end changes','old.start===start && old.end===end','old.start===start'],
   ['player.js','drop earlier subscriber registration boundary','revision<=subscription.after || !this.#listeners.has(key)','!this.#listeners.has(key)'],
   ['player.js','lose queued notifications','index<this.#notifications.length','index<1'],

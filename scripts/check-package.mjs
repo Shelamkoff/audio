@@ -56,6 +56,9 @@ const off=player.subscribe((state:PlayerState)=>{
 mountAudioPlayer(document.createElement('div'),player,{layout:'invalid'});
 const unbind=bindAudioWaveforms(player,{load:(_track,_signal,source)=>{const url:string=source;return url?null:null;}});
 const currentSource:string|null=player.state.currentSource;
+const currentArtwork:string|null=player.state.currentArtwork;
+// @ts-expect-error resolved artwork is readonly
+player.state.currentArtwork=currentArtwork;
 // @ts-expect-error resolved source is readonly
 player.state.currentSource=currentSource;
 const scrub: ScrubSession=player.beginScrub();

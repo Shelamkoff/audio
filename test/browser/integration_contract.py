@@ -116,6 +116,30 @@ with sync_playwright() as playwright:
     assert failed == {'message':'host append failed','live':0}, failed
     assert page.locator('.audio-player').count()==0
     assert page.locator('#keep').inner_text()=='Host content'
+    # All views share the controller's explicitly validated resource base,
+    # even when an iframe has its own document.baseURI. An artwork-only rebase
+    # must publish a new snapshot without interrupting playback.
+    page.route('https://example.test/**',lambda route:route.fulfill(status=200,content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'))
+    page.evaluate('''()=>{
+      window.base=document.createElement('base');base.href='https://example.test/one/';document.head.append(base);
+      window.artPlayer=createPlayer({playlist:new Playlist([{id:'art',src:validSrc,artwork:'cover.svg'}])});
+      window.artView=mount(host,artPlayer,{showArtwork:true});
+      window.frame=document.createElement('iframe');document.body.append(frame);
+      const doc=frame.contentDocument,otherBase=doc.createElement('base');otherBase.href='https://example.test/iframe/';doc.head.append(otherBase);
+      window.frameView=mount(doc.body,artPlayer,{showArtwork:true});
+      window.hiddenHolder=document.createElement('div');host.append(hiddenHolder);window.hiddenView=mount(hiddenHolder,artPlayer);
+      window.artImages=()=>[host.querySelector('.audio-player__artwork'),doc.querySelector('.audio-player__artwork')];
+    }''')
+    assert page.evaluate("artImages().every(img=>img.getAttribute('src')==='https://example.test/one/cover.svg')"),page.evaluate("artImages().map(img=>img.getAttribute('src'))")
+    assert page.evaluate("!hiddenHolder.querySelector('img').hasAttribute('src')")
+    page.get_by_role('button',name='Play',exact=True).first.click()
+    page.wait_for_function("artPlayer.state.status==='playing'&&!artPlayer.state.playPending")
+    page.evaluate("window.beforeArtTrack=artPlayer.state.currentTrack;window.beforeArtTime=artPlayer.state.currentTime;base.href='https://example.test/two/';artPlayer.setPlaylist(artPlayer.state.playlist)")
+    assert page.evaluate("artImages().every(img=>img.getAttribute('src')==='https://example.test/two/cover.svg')")
+    assert page.evaluate("artPlayer.state.currentTrack===beforeArtTrack&&artPlayer.state.status==='playing'&&artPlayer.state.currentTime>=beforeArtTime")
+    page.evaluate("artPlayer.setPlaylist(artPlayer.state.playlist.withUpdatedTrack({...artPlayer.state.currentTrack,artwork:undefined}))")
+    assert page.evaluate("artImages().every(img=>img.hidden&&!img.hasAttribute('src'))")
+    page.evaluate('artView.destroy();frameView.destroy();hiddenView.destroy();artPlayer.destroy();frame.remove();base.remove();hiddenHolder.remove()')
     page.evaluate('URL.revokeObjectURL(validSrc);URL.revokeObjectURL(invalidSrc)')
     assert not errors, errors
     print('PASS: stale playback errors, transactional mount cleanup and host content preservation')

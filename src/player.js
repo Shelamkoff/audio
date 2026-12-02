@@ -7,7 +7,7 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{start:number,end:number}>} TimeRange */
 /** @typedef {Readonly<{code:'aborted'|'network'|'decode'|'unsupported'|'not-allowed'|'unknown',message:string,recoverable:boolean}>} PlaybackFailure */
 /** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
-/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
+/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentArtwork:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(state:PlayerState)=>void} Listener */
 /** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void}} Attempt */
 /** @typedef {{time:number,resume:boolean,actions:{preview:(seconds:number)=>void,finish:(commit:boolean)=>Promise<void>}|null}} Scrub */
@@ -32,7 +32,7 @@ function numberIn(value, min, max, name) {
 function boolean(value, name) { if (typeof value !== 'boolean') throw new TypeError('Invalid ' + name); }
 /** @param {unknown} value @returns {asserts value is RepeatMode} */
 function repeatMode(value) { if (value !== 'off' && value !== 'one' && value !== 'all') throw new TypeError('Invalid repeat mode'); }
-/** @typedef {{src:string,url:string,artwork:string|undefined}} TrackSource */
+/** @typedef {{src:string,url:string,artwork:string|undefined,artworkUrl:string|null}} TrackSource */
 /** @param {Playlist} playlist @param {string} base @param {Map<string,TrackSource>} [previous] */
 function sources(playlist, base, previous) {
   if (!(playlist instanceof Playlist)) throw new TypeError('Expected a Playlist');
@@ -45,8 +45,8 @@ function sources(playlist, base, previous) {
       urls.set(track.id,cached);continue;
     }
     const url=cached && cached.src===track.src?cached.url:resolveMediaUrl(track.src,base);
-    if(track.artwork!==undefined && cached?.artwork!==track.artwork)resolveMediaUrl(track.artwork,base);
-    urls.set(track.id,{src:track.src,url,artwork:track.artwork});
+    const artworkUrl=track.artwork===undefined?null:cached && cached.artwork===track.artwork?cached.artworkUrl:resolveMediaUrl(track.artwork,base);
+    urls.set(track.id,{src:track.src,url,artwork:track.artwork,artworkUrl});
   }
   return urls;
 }
@@ -193,7 +193,7 @@ export class AudioPlayer {
     const duration = active ? media.duration : NaN;
     /** @type {PlayerState} */
     const next = Object.freeze({
-      playlist:this.#playlist,currentTrack:track,currentSource:track?this.#urls.get(track.id)?.url??null:null,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
+      playlist:this.#playlist,currentTrack:track,currentSource:track?this.#urls.get(track.id)?.url??null:null,currentArtwork:track?this.#urls.get(track.id)?.artworkUrl??null:null,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
       currentTime:active && Number.isFinite(media.currentTime) ? Math.max(0,media.currentTime) : 0,
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
