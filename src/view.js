@@ -65,6 +65,16 @@ function stableRowIndices(list,ordered) {
   return stable;
 }
 
+/** @typedef {{onError:((error:unknown)=>void)|null}} ActionReport */
+/** @param {unknown} result @param {ActionReport} report */
+function observeAction(result,report) {
+  // Promise reactions keep only a detachable report cell, not a view whose
+  // owner may have gone away while native playback remains pending.
+  void Promise.resolve(result).then(()=>{report.onError=null;},error=>{
+    const handler=report.onError;report.onError=null;handler?.(error);
+  });
+}
+
 /** @typedef {{target:HTMLElement|null,dispose:(()=>void)|null}} ViewLifetime */
 /** @param {ViewLifetime} lifetime @returns {AudioPlayerView} */
 function viewHandle(lifetime) {
@@ -144,6 +154,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
   /** @type {string|null} */ let selectedId=null;
   let disposed=false;
   let localError='';
+  let sourceRevision=0;
+  /** @type {ActionReport|null} */ let pendingAction=null;
   let startingScrub=false,startCancelled=false;
   /** @type {{pointerId:number,session:ScrubSession}|{pointerId:null,session:ScrubSession,keys:Set<string>}|null} */ let gesture=null;
   function detachGesture() {
@@ -166,7 +178,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
       // returns its handle. Blur, removal or destruction can occur there.
       if(!session.active)return null;
       if(startCancelled||!canStartScrub()) {
-        void session.cancel().catch(onError);return null;
+        if(disposed)void session.cancel().catch(()=>{});else run(()=>session.cancel());
+        return null;
       }
       return session;
     } finally {startingScrub=false;startCancelled=false;}
@@ -199,13 +212,34 @@ export function mountAudioPlayer(holder, player, options = {}) {
   /** @param {unknown} error */
   function onError(error) {
     if (disposed || (error && typeof error==='object' && 'name' in error && error.name==='AbortError')) return;
-    update(player.state); localError=text.error; updateStatus(player.state);
+    update(player.state);if(disposed)return;localError=text.error;updateStatus(player.state);
   }
-  /** @param {()=>unknown} action */
-  function run(action) {
-    localError='';
-    try { Promise.resolve(action()).catch(onError); } catch(error) { onError(error); }
-    updateStatus(player.state);
+  function clearAction() {
+    if(pendingAction)pendingAction.onError=null;
+    pendingAction=null;
+  }
+  /** @param {()=>unknown} action @param {boolean} [mayNavigate] */
+  function run(action,mayNavigate=false) {
+    if(disposed)return;
+    clearAction();localError='';
+    /** @type {ActionReport} */ const report={onError:null};pendingAction=report;
+    const before=sourceRevision;
+    try {
+      const result=action();
+      // A transport command may select one new source itself. Any further
+      // synchronous transition belongs to the host, not the failed command.
+      if(!disposed&&pendingAction===report&&sourceRevision-before<=(mayNavigate?1:0)) {
+        const revision=sourceRevision,target=player.state.currentTrack;
+        report.onError=error=>{
+          const current=player.state.currentTrack;
+          if(pendingAction===report&&sourceRevision===revision&&current?.id===target?.id&&current?.src===target?.src)onError(error);
+        };
+      }
+      observeAction(result,report);
+    } catch(error) {
+      if(pendingAction===report&&sourceRevision-before<=(mayNavigate?1:0)){clearAction();onError(error);}
+    }
+    if(!disposed)updateStatus(player.state);
   }
   /** @param {PlayerState} state */
   function updateStatus(state) {
@@ -299,6 +333,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if (disposed) return;
     if(gesture && !gesture.session.active)detachGesture();
     const track=state.currentTrack, destroyed=state.status==='destroyed', available=track!==null && !destroyed;
+    if(previousState&&(previousState.currentTrack?.id!==track?.id||previousState.currentTrack?.src!==track?.src)) {
+      sourceRevision++;localError='';
+      if(pendingAction?.onError)clearAction();
+    }
     const playing=state.status==='playing'||state.playPending;
     if (previousState?.currentTrack!==track || previousState===null) {
       setText(title,track ? track.title || text.untitled : text.empty);
@@ -359,8 +397,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
   }
   more.addEventListener('click',()=>{settings.hidden=!settings.hidden;more.setAttribute('aria-expanded',String(!settings.hidden));},eventOptions);
   play.addEventListener('click',()=>run(()=>player.state.status==='playing'||player.state.playPending ? player.pause():player.play()),eventOptions);
-  previous.addEventListener('click',()=>run(()=>player.previous()),eventOptions);
-  next.addEventListener('click',()=>run(()=>player.next()),eventOptions);
+  previous.addEventListener('click',()=>run(()=>player.previous(),true),eventOptions);
+  next.addEventListener('click',()=>run(()=>player.next(),true),eventOptions);
   // Own pointer gestures so native range input does not seek on each movement.
   // The range remains a native focusable control for keyboard/assistive input.
   seek.addEventListener('pointerdown',event=>{
@@ -434,10 +472,16 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const row=target.closest('button[data-track-id]');
     if (!row || !list.contains(row)) return;
     const id=/** @type {HTMLButtonElement} */ (row).dataset.trackId;
-    if (id!==undefined) run(()=>player.state.currentTrack?.id===id&&(player.state.status==='playing'||player.state.playPending)?player.pause():player.play(id));
+    if (id!==undefined) run(()=>player.state.currentTrack?.id===id&&(player.state.status==='playing'||player.state.playPending)?player.pause():player.play(id),true);
   },eventOptions);
-  const unsubscribe=player.subscribe(update);
-  try { update(player.state); holder.append(root); }
-  catch(error) { rate.destroy();abort.abort();unsubscribe();root.remove();throw error; }
-  return viewHandle({target:root,dispose:()=>{disposed=true;rate.destroy();const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;}});
+  /** @type {()=>void} */ let unsubscribe=()=>{};
+  function disposeView() {
+    if(disposed)return;
+    disposed=true;clearAction();abort.abort();unsubscribe();rate.destroy();
+    const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});
+    artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;
+  }
+  try { unsubscribe=player.subscribe(update);update(player.state);holder.append(root); }
+  catch(error) { disposeView();throw error; }
+  return viewHandle({target:root,dispose:disposeView});
 }

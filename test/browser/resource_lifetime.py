@@ -89,6 +89,23 @@ with sync_playwright() as playwright:
           if(i%4!==0)kept.push(view);
         }
       };
+      window.pendingView=async()=>{
+        const holder=create('div');document.querySelector('#host').append(holder);
+        const player=createAudioPlayer({playlist:new Playlist([{id:'pending',src,title:'Pending'}])});
+        await waitReady(player);
+        const view=mountAudioPlayer(holder,player);
+        const root=holder.querySelector('.audio-player');
+        const original=HTMLMediaElement.prototype.play;
+        let settle;
+        const pending=new Promise(resolve=>{settle=resolve;});
+        // Deterministically hold the native play reaction pending while the
+        // controller remains owned by the host (as with a stalled stream).
+        try{HTMLMediaElement.prototype.play=()=>pending;root.querySelector('.audio-player__button--primary').click();}
+        finally{HTMLMediaElement.prototype.play=original;}
+        if(!player.state.playPending)throw Error('pending fixture did not start');
+        view.destroy();holder.remove();
+        window.pendingFixture={player,view,pending,settle,root:new WeakRef(root)};
+      };
       window.loadTest=()=>{
         const count=10000;
         const holder=create('div');document.querySelector('#host').append(holder);
@@ -153,6 +170,13 @@ with sync_playwright() as playwright:
     assert retained == {'players':0,'roots':0,'media':0}, retained
     assert page.evaluate('kept.length===45 && frames.size===0 && observers.size===0')
     print('PASS: 60 controller/view cycles, 45 retained destroyed handles, no retained controllers, roots or media elements')
+    page.evaluate('pendingView()')
+    for _ in range(10):
+        cdp.send('HeapProfiler.collectGarbage')
+        page.wait_for_timeout(40)
+    assert page.evaluate('pendingFixture.player.state.playPending && !pendingFixture.root.deref()'), 'pending command retained destroyed view'
+    page.evaluate('pendingFixture.player.destroy();pendingFixture.settle();delete window.pendingFixture')
+    print('PASS: destroyed view is collectible while its controller and native play promise remain live')
     load = page.evaluate('loadTest()')
     assert all(load[key] for key in ('stable','order','restored','appended','removed')), load
     assert load['changes'] <= 4 and load['moveChanges'] == 2 and load['reverseChanges'] == 2, load

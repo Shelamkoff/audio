@@ -22,7 +22,7 @@ MUTANTS = (
     (VIEW, 'view.js', 'focus the disabled play button after removing the last row',
      '(play.disabled?rate.trigger:play)', 'play'),
     (VIEW, 'view.js', 'leave the orphaned scrub session active',
-     'void session.cancel().catch(onError);return null;', 'return null;'),
+     'if(disposed)void session.cancel().catch(()=>{});else run(()=>session.cancel());', ''),
     (VIEW, 'view.js', 'begin scrub after focus callback destroys the view',
      'if(startingScrub||!canStartScrub())return null;', 'if(startingScrub)return null;'),
     (VIEW, 'view.js', 'do not cancel an active gesture on view destruction',
