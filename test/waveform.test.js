@@ -34,3 +34,24 @@ test('track waveform rejects malformed values before playlist publication', () =
     assert.throws(() => createTrack({id:'a',src:'/a.wav',waveform}), TypeError);
   }
 });
+
+test('waveform rejects arrays whose length changes during normalization', () => {
+  for(const length of [1,2]) {
+    const waveform=Array(length).fill(.5);
+    Object.defineProperty(waveform,0,{get(){
+      waveform.length=length===1?513:1;
+      if(length===1)waveform.fill(.5,1);
+      return .5;
+    }});
+    assert.throws(()=>createTrack({id:'a',src:'/a.wav',waveform}),TypeError);
+  }
+});
+
+test('PCM validation uses the real typed-array brand and sample length', () => {
+  const wrong=Int32Array.of(1);
+  Object.defineProperty(wrong,Symbol.toStringTag,{value:'Float32Array'});
+  assert.throws(()=>createWaveformPeaks([wrong]),TypeError);
+  const genuine=Float32Array.of(.25,.75);
+  Object.defineProperties(genuine,{[Symbol.toStringTag]:{value:'Other'},length:{value:1}});
+  assert.deepEqual(createWaveformPeaks([genuine],2),[.25,.75]);
+});

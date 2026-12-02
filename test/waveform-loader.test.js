@@ -120,3 +120,42 @@ test('settled waveform providers are not aborted after success, failure or opt-o
     player.destroy();
   }
 });
+
+test('native Blob size cannot be hidden by an own property', async () => {
+  const blob=new Blob(['xxxx']);
+  Object.defineProperty(blob,'size',{value:1});
+  await assert.rejects(loadAudioWaveform(blob,{maxBytes:1}),RangeError);
+});
+
+test('waveform normalization cannot overwrite a reentrant playlist update', async () => {
+  const {player}=setup();
+  const peaks=[.5];
+  Object.defineProperty(peaks,0,{get(){
+    player.setPlaylist(new Playlist([track('b',{title:'Replacement'})]));
+    return .5;
+  }});
+  const errors=[];
+  const dispose=bindAudioWaveforms(player,{load:t=>t.id==='a'?peaks:null,onError:e=>errors.push(e)});
+  try {
+    await tick();
+    assert.equal(player.state.currentTrack.id,'b');
+    assert.equal(player.state.playlist.length,1);
+    assert.equal(player.state.currentTrack.title,'Replacement');
+    assert.equal(errors.length,0);
+  } finally { dispose(); player.destroy(); }
+});
+
+test('waveform normalization preserves metadata edited synchronously by the provider result', async () => {
+  const {player}=setup();
+  const peaks=[.5];
+  Object.defineProperty(peaks,0,{get(){
+    player.setPlaylist(player.state.playlist.withUpdatedTrack(track('a',{title:'Edited'})));
+    return .5;
+  }});
+  const dispose=bindAudioWaveforms(player,{load:()=>peaks});
+  try {
+    await tick();
+    assert.equal(player.state.currentTrack.title,'Edited');
+    assert.deepEqual(player.state.currentTrack.waveform,[.5]);
+  } finally { dispose(); player.destroy(); }
+});

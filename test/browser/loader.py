@@ -36,6 +36,14 @@ with sync_playwright() as playwright:
       const blob=new Blob([Uint8Array.from(atob(wav),c=>c.charCodeAt(0))],{type:'audio/wav'});
       async function rejected(promise) {try {await promise;return null;}catch(e){return e.name;}}
       const local=await loadAudioWaveform(blob,{bins:2});
+      const frame=document.createElement('iframe');document.body.append(frame);
+      const foreignBlob=new frame.contentWindow.Blob([blob],{type:'audio/wav'});
+      const foreignFile=new frame.contentWindow.File([blob],'voice.wav',{type:'audio/wav'});
+      if(foreignBlob instanceof Blob || foreignFile instanceof Blob)throw Error('Fixture did not cross realms');
+      const crossBlob=await loadAudioWaveform(foreignBlob,{bins:2});
+      const crossFile=await loadAudioWaveform(foreignFile,{bins:2});
+      const crossLimit=await rejected(loadAudioWaveform(foreignFile,{maxBytes:100}));
+      frame.remove();
       const src=URL.createObjectURL(blob);
       const remote=await loadAudioWaveform(src,{bins:2});
       const limit=await rejected(loadAudioWaveform(src,{maxBytes:100}));
@@ -58,12 +66,12 @@ with sync_playwright() as playwright:
       const player=createAudioPlayer({playlist:new Playlist([{id:'a',src}])});
       const stop=bindAudioWaveforms(player,{load:(track,signal)=>loadAudioWaveform(track.src,{bins:2,signal})});
       window.player=player;window.stop=stop;window.src=src;
-      return {local,remote,partial,limit,duration,samples,corrupt,abort,streamed,canceled};
+      return {local,remote,crossBlob,crossFile,crossLimit,partial,limit,duration,samples,corrupt,abort,streamed,canceled};
     }''', {'files':files, 'wav':base64.b64encode(encoded).decode()})
-    for key in ['local','remote']:
+    for key in ['local','remote','crossBlob','crossFile']:
         assert len(result[key]) == 2 and abs(result[key][0]-.25)<.001 and abs(result[key][1]-.75)<.001, result
     assert result['partial']=='NetworkError', result
-    for key in ['limit','duration','samples','streamed']:
+    for key in ['limit','crossLimit','duration','samples','streamed']:
         assert result[key]=='RangeError', result
     assert result['corrupt'] is not None and result['abort']=='AbortError' and result['canceled'], result
     page.wait_for_function("player.state.currentTrack.waveform?.length===2")

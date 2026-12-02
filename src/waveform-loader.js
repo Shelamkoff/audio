@@ -1,4 +1,4 @@
-import { createWaveformPeaks } from './waveform.js';
+import { createWaveformPeaks, normalizeWaveform } from './waveform.js';
 import { resolveMediaUrl } from './playlist.js';
 
 /** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal}} WaveformLoadOptions */
@@ -80,12 +80,22 @@ export async function loadAudioWaveform(source, options = {}) {
   positiveInteger(maxBytes,'maxBytes'); positiveInteger(maxSamples,'maxSamples');
   if (typeof maxDuration!=='number' || !Number.isFinite(maxDuration) || maxDuration<=0) throw new TypeError('Invalid maxDuration');
   signal?.throwIfAborted();
-  if (typeof source !== 'string' && !(source instanceof Blob)) throw new TypeError('Expected an audio Blob or URL');
-  if (source instanceof Blob && source.size>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
+  if (typeof source !== 'string') {
+    // Native Blob accessors accept real Blob/File objects from other realms
+    // and cannot be bypassed by an own size property on the input object.
+    const sizeGetter=typeof Blob==='function'?Object.getOwnPropertyDescriptor(Blob.prototype,'size')?.get:undefined;
+    let size;
+    try {
+      if(!sizeGetter)throw new TypeError();
+      size=sizeGetter.call(source);
+    } catch { throw new TypeError('Expected an audio Blob or URL'); }
+    if(size>maxBytes)throw new RangeError('Audio file exceeds the encoded byte limit');
+  }
   if (typeof OfflineAudioContext==='undefined') throw new DOMException('Offline audio decoding is unavailable','NotSupportedError');
   const url = typeof source==='string' ? resolveMediaUrl(source,typeof document==='undefined'?undefined:document.baseURI) : null;
-  const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(source.arrayBuffer(),signal);
+  const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(Blob.prototype.arrayBuffer.call(source),signal);
   signal?.throwIfAborted();
+  if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
   if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
   const decoder = new OfflineAudioContext(1,1,16000);
   const audio = await abortable(decoder.decodeAudioData(bytes),signal);
@@ -132,8 +142,12 @@ export function bindAudioWaveforms(player, options) {
       const waveform=await load(track,current.controller.signal);
       current.settled=true;
       if (!isCurrent(current) || waveform===null) return;
+      // Validation can invoke provider-defined accessors. Copy the peaks
+      // before reading authoritative player state, then recheck the job.
+      const peaks=normalizeWaveform(waveform);
+      if (!isCurrent(current)) return;
       const state=player.state;
-      if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform}));
+      if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform:peaks}));
     }).catch(error=>{
       current.settled=true;
       if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }

@@ -89,3 +89,7 @@ On natural completion, repeating the same finite positive-duration source with a
 ## Waveform provider cancellation lifetime
 
 A provider's AbortSignal represents an in-flight waveform analysis, not the lifetime of the selected track. Once the provider returns peaks or null, or fails, subsequent selection changes and binding disposal do not abort that completed job. Pending work still receives cancellation exactly once. Disposal during a synchronous abort listener prevents replacement work from being installed. Regression coverage is in `test/waveform-loader.test.js`.
+
+## Waveform input normalization and reentrant publication
+
+Encoded Blob/File input is checked and read through native Blob accessors, including objects originating in a same-origin iframe. The encoded-size limit uses the real byte length, not an overridable property. Precomputed peaks are copied within the original validated length bound; changes in array length during normalization are rejected. PCM validation checks the intrinsic Float32Array brand and sample length rather than overridable tags or properties. A provider result is normalized before reading the authoritative player snapshot again, so a synchronous playlist or metadata change during validation cannot be overwritten by stale analysis. Regression coverage is in the waveform unit tests and the real-browser loader scenario.
