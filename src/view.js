@@ -1,5 +1,6 @@
 import { resolveMediaUrl } from './playlist.js';
 import { createTimelineGraphic, setControlIcon } from './view-graphics.js';
+import { createChoice } from './view-choice.js';
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./player.js').PlayerState} PlayerState */
@@ -87,13 +88,13 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const repeat=button(text.repeat+': '+text.repeatOff);
   const mute=iconButton(text.mute,'volume'); mute.setAttribute('aria-pressed','false');
   const volume=slider(text.volume,'audio-player__volume'); volume.min='0'; volume.max='1'; volume.step='0.01'; volume.value='1';
-  const rate=element('select','audio-player__rate'); rate.setAttribute('aria-label',text.rate);
+  const rate=createChoice(doc,text.rate,value=>run(()=>player.setPlaybackRate(Number(value))));
   const rates=[.5,.75,1,1.25,1.5,1.75,2];
-  for (const value of rates) { const option=element('option'); option.value=String(value); option.textContent=value+'×'; rate.append(option); }
-  const rateWrap=element('div','audio-player__rate-wrap'); rateWrap.append(rate);
+  const rateOptions=rates.map(value=>({value:String(value),label:value+'×'}));
+  rate.element.classList.add('audio-player__rate-wrap');rate.trigger.classList.add('audio-player__rate');
   const volumeGroup=element('div','audio-player__volume-group'); volumeGroup.append(mute,volume); settings.append(transport,shuffle,repeat,volumeGroup);
   const more=iconButton(text.more,'more'); more.setAttribute('aria-expanded','false');
-  utilities.append(rateWrap); if (layout==='compact') { utilities.append(more); settings.hidden=true; }
+  utilities.append(rate.element); if (layout==='compact') { utilities.append(more); settings.hidden=true; }
   primary.append(lead,main,utilities);
   const status=element('div','audio-player__status'); status.setAttribute('role','status'); status.hidden=true;
   const playlist=element('div','audio-player__playlist'); const listHeading=element('div','audio-player__list-heading'); listHeading.textContent=text.playlist;
@@ -238,13 +239,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
     shuffle.disabled=destroyed; shuffle.setAttribute('aria-pressed',String(state.shuffle));
     const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]); repeat.dataset.active=String(state.repeat!=='off'); repeat.disabled=destroyed;
     setControlIcon(mute,state.muted?'muted':'volume'); mute.title=state.muted?text.unmute:text.mute; mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);fillRange(volume,state.volume);
-    rate.disabled=destroyed;
-    if (!rates.includes(state.playbackRate)) {
-      let option=rate.querySelector('option[data-custom]');
-      if (!option) {option=element('option');option.setAttribute('data-custom','true');rate.append(option);}
-      /** @type {HTMLOptionElement} */ (option).value=String(state.playbackRate);option.textContent=state.playbackRate+'×';
-    } else rate.querySelector('option[data-custom]')?.remove();
-    rate.value=String(state.playbackRate);
+    if(previousState?.playbackRate!==state.playbackRate || (previousState?.status==='destroyed')!==destroyed) {
+      const value=String(state.playbackRate);
+      rate.update(rates.includes(state.playbackRate)?rateOptions:[...rateOptions,{value,label:value+'×'}].sort((a,b)=>Number(a.value)-Number(b.value)),value,destroyed);
+    }
     if (layout==='playlist') {
       if (previousState?.playlist!==state.playlist) rebuildList(state);
       if (selectedId!==track?.id) {if(selectedId!==null)syncRow(selectedId,false,false,null);selectedId=track?.id??null;}
@@ -323,7 +321,6 @@ export function mountAudioPlayer(holder, player, options = {}) {
   mute.addEventListener('click',()=>run(()=>player.setMuted(!player.state.muted)),eventOptions);
   shuffle.addEventListener('click',()=>run(()=>player.setShuffle(!player.state.shuffle)),eventOptions);
   repeat.addEventListener('click',()=>run(()=>player.setRepeat(player.state.repeat==='off'?'all':player.state.repeat==='all'?'one':'off')),eventOptions);
-  rate.addEventListener('change',()=>run(()=>player.setPlaybackRate(Number(rate.value))),eventOptions);
   artwork.addEventListener('error',()=>{if(artwork.complete&&artwork.naturalWidth===0)artwork.hidden=true;},eventOptions);
   list.addEventListener('click',event=>{
     const target=event.target;
@@ -335,9 +332,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
   },eventOptions);
   const unsubscribe=player.subscribe(update);
   try { update(player.state); holder.append(root); }
-  catch(error) { abort.abort();unsubscribe();root.remove();throw error; }
+  catch(error) { rate.destroy();abort.abort();unsubscribe();root.remove();throw error; }
   /** @type {HTMLElement|null} */ let themeTarget=root;
-  /** @type {(()=>void)|null} */ let cleanup=()=>{disposed=true;const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;themeTarget=null;};
+  /** @type {(()=>void)|null} */ let cleanup=()=>{disposed=true;rate.destroy();const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;themeTarget=null;};
   return Object.freeze({
     destroy(){const dispose=cleanup;cleanup=null;dispose?.();},
     /** @param {PlayerTheme} nextTheme */

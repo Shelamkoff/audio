@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from launch import launch_browser
+from choice_helpers import choose_theme
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
-    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view.js'
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view-choice.js', 'view.js'
 )}
 html = (root / 'demo' / 'index.html').read_text()
 html = re.sub(r'<link rel="stylesheet"[^>]+>', '', html)
@@ -67,13 +68,13 @@ with sync_playwright() as playwright:
     assert page.evaluate("bar===document.querySelector('#compact .audio-player__waveform > svg rect')")
     compact.get_by_role('button', name='Pause', exact=True).click()
     # Theme choices are per view and host overrides inherit through the component.
-    page.locator('#theme').select_option('dark')
+    choose_theme(page,'dark')
     assert compact.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
     assert page.evaluate("""(()=>{try{views[0].setTheme('invalid')}catch(e){return e.name==='TypeError' && document.querySelector('#compact .audio-player').dataset.theme==='dark'}return false})()""")
     page.evaluate("views[0].setTheme('light')")
     assert compact.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(255, 255, 255)'
     assert expanded.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
-    page.locator('#theme').select_option('light')
+    choose_theme(page,'light')
     page.locator('#custom').check()
     assert compact.get_by_role('button', name='Play', exact=True).evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(0, 106, 96)'
     page.evaluate("document.querySelector('#compact').style.setProperty('--audio-accent','#a63c19')")
@@ -84,7 +85,7 @@ with sync_playwright() as playwright:
     page.evaluate("document.querySelector('#compact').style.setProperty('--audio-color-scheme','dark')")
     assert compact.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).colorScheme')=='dark'
     page.evaluate("document.querySelector('#compact').style.removeProperty('--audio-color-scheme')")
-    page.locator('#theme').select_option('auto')
+    choose_theme(page,'auto')
     page.emulate_media(color_scheme='dark')
     assert expanded.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(28, 30, 34)'
     page.emulate_media(color_scheme='light')

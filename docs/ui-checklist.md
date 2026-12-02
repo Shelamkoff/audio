@@ -14,11 +14,11 @@ The player uses a shared native media controller. The layout, theme and timeline
 | Criterion | Acceptance | Evidence |
 | --- | --- | --- |
 | Alignment | Play button and waveform/seek rail centerlines coincide, within 0.75 CSS px | `test/browser/scrub.py`, measured boxes |
-| Targets | Default play and seek hit area at least 44 CSS px; playlist rows at least 56 CSS px | browser geometry assertions |
-| Spacing | 4/8/12/16 px component spacing; compact desktop row, narrower layouts reflow | stylesheet and screenshots |
+| Targets | Default play and seek hit area at least 44 CSS px; playlist rows at least 44 CSS px; secondary controls at least 32 CSS px (40 on coarse pointer) | browser geometry assertions |
+| Spacing | 2/4/6/8/10/12 px component spacing; 10 × 12 px default padding; compact desktop row, narrow layouts combine metadata and utilities | stylesheet and screenshots |
 | Borders | No default outer borders, playlist row separators or pointer focus rectangle; host can opt into a border | computed styles and browser pointer tests |
 | Progress | Custom 6 px rail, 14 px thumb, active/buffered/remaining colors; volume 4 px/12 px. Pointer mapping uses the actual painted rail, including host-customized thumb dimensions | CSS and rendered screenshots |
-| Playlist | Stable keyed rows, play/pause icon, current row surface and stronger title weight, current known duration only | browser interaction and source |
+| Playlist | Stable keyed rows, 44 px minimum height, play/pause icon, current row surface and stronger title weight, current known duration only | browser interaction and source |
 | Theme | Explicit light/dark/system, actual demo canvas/text contrast, CSS token inheritance, individual view overrides | waveform and scrub browser tests |
 | Content fit | 320, 360, 480, 900 and 1200 px, 200% root text size with long title, no horizontal overflow | browser tests |
 | Focus | Keyboard cue visible, pointer focus unboxed, retained row focus across edits | browser tests |
@@ -26,3 +26,14 @@ The player uses a shared native media controller. The layout, theme and timeline
 | Recovery | Escape, external selection, paused click, touch tap and stale sessions | controller and browser tests |
 
 Use `python test/browser/scrub.py` with the selected Playwright browser. Set `AUDIO_DARK_SCREENSHOT` and `AUDIO_LIGHT_SCREENSHOT` to capture rendered evidence. Browser tests instrument native media calls, but they do not record or measure audible distortion. Screen-reader checks, physical mobile Safari testing and a full WCAG audit are separate acceptance work.
+
+## Custom selectors and density
+
+Playback speed and the demo theme use the same controlled select-only combobox. The value comes from the controller, not an optimistic internal selection. Arrow/Home/End/Page keys and typeahead navigate without changing playback; Enter, Space, Tab or a click select. Escape, an outside pointer, focus leaving by means other than Tab, window blur, and teardown dismiss without changing the value. The selected option and highlighted option are distinguishable; focus stays on the combobox. IDs are unique. Only an open selector subscribes to document/shadow-root dismissal, viewport changes and resize observation. The popup uses a manual Popover top layer where supported, avoiding clipped ancestors without moving the themed subtree. Engines without Popover use a positioned inline fallback (which can be clipped by an overflow-hidden ancestor).
+
+- Default dimensions: 10px × 12px player padding, 8px group gap, 2px row gap, 32px waveform, 44px main control, 32px secondary control (40px on coarse pointer), 44px playlist row. These are configurable CSS defaults, not mandatory minimum WCAG sizes.
+- Desktop maximum heights in the three-track demo at 900px viewport: compact 90px, standard 180px, playlist 360px. Assert alignment and content fit at narrow widths and enlarged text separately.
+- Menu theme tokens: `--audio-select-bg`, `--audio-select-hover-bg`, `--audio-select-panel-bg`, `--audio-select-panel-text`, `--audio-select-radius`, `--audio-select-shadow`, `--audio-select-min-width`, `--audio-select-max-width`, `--audio-select-max-height`, `--audio-select-panel-padding`, `--audio-select-option-height`, `--audio-select-option-padding`, `--audio-select-option-radius`. Host values inherit into the top layer; available viewport space also constrains the popup.
+- `test/browser/choice.py` covers keyboard, touch, selected vs active option, external rate change, sibling menus, host popover, clipped container, Shadow DOM, viewport constraints, custom height, theme inheritance and teardown. Browser accessibility snapshots can inspect combobox semantics; full screen-reader verification remains separate.
+
+References: [WAI-ARIA APG select-only combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/), [Popover API](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using).

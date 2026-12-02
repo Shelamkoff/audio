@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from launch import launch_browser
+from choice_helpers import choose_theme
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
-    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view.js'
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view-choice.js', 'view.js'
 )}
 html = (root / 'demo' / 'index.html').read_text()
 html = re.sub(r'<link rel="stylesheet"[^>]+>', '', html)
@@ -61,7 +62,7 @@ with sync_playwright() as playwright:
     expanded = page.locator('#expanded')
     # Exact centerlines, borderlessness, usable hit areas and row geometry.
     for scheme in ['dark', 'light']:
-        page.locator('#theme').select_option(scheme)
+        choose_theme(page,scheme)
         assert page.evaluate('getComputedStyle(document.documentElement).colorScheme')==scheme
         colors=page.evaluate("[getComputedStyle(document.body).backgroundColor,getComputedStyle(document.body).color]")
         def luminance(rgb):
@@ -85,10 +86,10 @@ with sync_playwright() as playwright:
                 assert view.locator('.audio-player').evaluate('(e)=>getComputedStyle(e).borderTopWidth')=='0px'
                 assert view.locator('.audio-player__rate').evaluate('(e)=>getComputedStyle(e).borderTopWidth')=='0px'
             for row in expanded.locator('.audio-player__track').all():
-                assert row.bounding_box()['height']>=56
+                assert row.bounding_box()['height']>=44
                 assert row.evaluate('(e)=>getComputedStyle(e).borderTopWidth')=='0px'
     page.set_viewport_size({'width':900,'height':1100})
-    page.locator('#theme').select_option('dark')
+    choose_theme(page,'dark')
     # Inspect the actual custom progress track in Chromium and Firefox.
     rail = standard.locator('.audio-player__seek')
     # WebKit/Chromium may expose the host style through pseudo getComputedStyle;
@@ -200,7 +201,7 @@ with sync_playwright() as playwright:
     page.set_viewport_size({'width':900,'height':1100})
     page.evaluate('document.activeElement?.blur();window.scrollTo(0,0)')
     if os.environ.get('AUDIO_DARK_SCREENSHOT'):page.screenshot(path=os.environ['AUDIO_DARK_SCREENSHOT'],full_page=True)
-    page.locator('#theme').select_option('light');page.evaluate('document.activeElement?.blur();window.scrollTo(0,0)')
+    choose_theme(page,'light');page.evaluate('document.activeElement?.blur();window.scrollTo(0,0)')
     if os.environ.get('AUDIO_LIGHT_SCREENSHOT'):page.screenshot(path=os.environ['AUDIO_LIGHT_SCREENSHOT'],full_page=True)
     assert not errors, errors
     page.evaluate('views.forEach(v=>v.destroy());player.destroy()')

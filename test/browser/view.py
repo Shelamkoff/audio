@@ -9,7 +9,7 @@ from launch import launch_browser
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
-    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view.js'
+    'waveform.js', 'playlist.js', 'playback-order.js', 'player.js', 'waveform-loader.js', 'index.js', 'view-graphics.js', 'view-choice.js', 'view.js'
 )}
 fixture = io.BytesIO()
 with wave.open(fixture, 'wb') as audio:
@@ -69,7 +69,8 @@ with sync_playwright() as playwright:
     assert first.get_by_role('button', name='Shuffle').get_attribute('aria-pressed') == 'true'
     first.get_by_role('button', name='Repeat: Off').click()
     assert page.evaluate("player.state.repeat==='all'")
-    first.get_by_label('Playback speed').select_option('1.5')
+    first.get_by_role('combobox', name='Playback speed').click()
+    first.get_by_role('option', name='1.5×', exact=True).click()
     assert page.evaluate('player.state.playbackRate===1.5')
     first.get_by_role('button', name='Mute', exact=True).click()
     assert page.evaluate('player.state.muted')

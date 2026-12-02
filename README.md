@@ -45,7 +45,7 @@ Snapshots are immutable. Read the initial state through `player.state`; `subscri
 | `showArtwork` | boolean | false |
 | `labels` | partial `PlayerLabels` (including playback errors) | English |
 
-Compact mode exposes playback, timeline and speed directly; its More controls button expands track navigation, shuffle, repeat and volume. Standard mode shows those controls without the playlist; playlist mode also shows track rows. Multiple views may subscribe to one player; destroying a view does not destroy its controller. All controls are native buttons, range inputs and a speed select. Track content is rendered as text.
+Compact mode exposes playback, timeline and speed directly; its More controls button expands track navigation, shuffle, repeat and volume. Standard mode shows those controls without the playlist; playlist mode also shows track rows. Multiple views may subscribe to one player; destroying a view does not destroy its controller. Playback, seek and volume retain native button/range semantics. Playback speed uses a custom controlled select-only combobox with keyboard and touch support. Track content is rendered as text.
 
 ### Real waveform data
 
@@ -123,9 +123,11 @@ Public CSS custom properties inherit from the host container or can be set direc
 | Shape and layout | `--audio-radius`, `--audio-border-width`, `--audio-gap`, `--audio-padding`, `--audio-control-size`, `--audio-control-radius`, `--audio-play-radius`, `--audio-icon-size`, `--audio-artwork-size`, `--audio-artwork-radius`, `--audio-list-max-height` |
 | Progress and volume | `--audio-progress-track`, `--audio-progress-fill`, `--audio-progress-thumb`, `--audio-progress-height`, `--audio-progress-thumb-size`, `--audio-volume-height`, `--audio-volume-thumb-size` |
 | Playlist | `--audio-track-selected-bg`, `--audio-track-height`, `--audio-track-radius` |
+| Density | `--audio-row-gap`, `--audio-secondary-control-size`, `--audio-touch-control-size` |
+| Custom selector | `--audio-select-bg`, `--audio-select-hover-bg`, `--audio-select-panel-bg`, `--audio-select-panel-text`, `--audio-select-radius`, `--audio-select-shadow`, `--audio-select-min-width`, `--audio-select-max-width`, `--audio-select-max-height`, `--audio-select-panel-padding`, `--audio-select-option-height`, `--audio-select-option-padding`, `--audio-select-option-radius` |
 | Typography | `--audio-font-family`, `--audio-font-size`, `--audio-line-height`, `--audio-title-size`, `--audio-secondary-size`, `--audio-time-size` |
 
-Containers and rows have no borders by default. Set `--audio-border-width` and `--audio-border` to opt into an outer border. Pointer focus is unboxed; keyboard focus has a visible underline. The speed selector uses a styled closed control and the native operating-system option popup.
+Containers and rows have no borders by default. Set `--audio-border-width` and `--audio-border` to opt into an outer border. Pointer focus is unboxed; keyboard focus has a visible underline. Playback speed uses a themed popup rather than the operating-system option list. On engines supporting the Popover API it renders in the top layer without being clipped by parent overflow; older engines use an inline fallback.
 
 Keep foreground/background pairs readable when supplying a custom palette; set both accent and on-accent colors. Keep controls large enough for keyboard and touch users. Tokens beginning with `--_audio-` are internal implementation details, not public customization points.
 
@@ -157,11 +159,12 @@ python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
 python test/browser/scrub.py
+python test/browser/choice.py
 python test/browser/waveform.py
 python test/browser/loader.py
 ```
 
-Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The five offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The six offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 

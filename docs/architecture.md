@@ -69,3 +69,7 @@ E. Packaging: strict checkJs, generate .d.ts from canonical JSDoc, declaration c
 ## Transactional scrubbing and visual acceptance
 
 The pointer interaction, shared preview state and lifecycle contract in [ui-checklist.md](ui-checklist.md) supersede continuous seeks during pointer movement. The native range remains accessible to keyboard and assistive input. Held seek keys use the same preview transaction and commit once when released; moving seekable windows re-clamp the preview. The painted progress rail and pointer mapping share the measured track geometry. Public `beginScrub()` returns a `ScrubSession`; `state.scrubTime` exposes its preview separately from actual media time. The default DOM styling is borderless, with a styled progress rail, explicit centerline alignment and independent inherited theme tokens.
+
+## Custom selector and density
+
+The optional DOM view uses a private controlled select-only combobox for playback speed, sharing the same component with the demo theme selector. The value remains owned by the player. Popup focus, commit/cancel semantics, scoped dismissal and observer teardown, fallback and theme tokens are specified in [ui-checklist.md](ui-checklist.md). No runtime dependency is introduced. Compact density is configurable independently of playback, timeline and theme.

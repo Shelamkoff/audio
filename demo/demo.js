@@ -1,5 +1,6 @@
 import { Playlist, createAudioPlayer, createWaveformPeaks, bindAudioWaveforms, loadAudioWaveform } from '../src/index.js';
 import { mountAudioPlayer } from '../src/view.js';
+import { createChoice } from '../src/view-choice.js';
 
 // Generate original short test signals and measure the actual encoded samples.
 function tone(frequency, seconds) {
@@ -31,7 +32,12 @@ const views=[
   mountAudioPlayer(document.querySelector('#expanded'),player,{layout:'playlist'})
 ];
 const demo=document.querySelector('#demo'), theme=document.querySelector('#theme'), custom=document.querySelector('#custom');
-theme.addEventListener('change',()=>{demo.dataset.theme=theme.value;for(const view of views)view.setTheme(theme.value);});
+const themeOptions=[{value:'auto',label:'System'},{value:'light',label:'Light'},{value:'dark',label:'Dark'}];
+const themeChoice=createChoice(document,'Theme',value=>{
+  demo.dataset.theme=value;for(const view of views)view.setTheme(value);
+  themeChoice.update(themeOptions,value);
+});
+theme.append(themeChoice.element);themeChoice.update(themeOptions,'auto');
 custom.addEventListener('change',()=>{demo.dataset.custom=String(custom.checked);});
 const files=document.querySelector('#files'), message=document.querySelector('#message');
 files.addEventListener('change',()=>{
@@ -48,5 +54,5 @@ files.addEventListener('change',()=>{
 });
 window.addEventListener('pagehide',event=>{
   if(event.persisted)return;
-  unbindWaveforms();for(const view of views)view.destroy();player.destroy();for(const url of urls)URL.revokeObjectURL(url);
+  themeChoice.destroy();unbindWaveforms();for(const view of views)view.destroy();player.destroy();for(const url of urls)URL.revokeObjectURL(url);
 });
