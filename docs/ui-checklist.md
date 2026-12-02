@@ -53,3 +53,7 @@ Unchanged text, attributes, input values and style properties are not reassigned
 ## DOM test quality gate
 
 Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the lifecycle, selector lifecycle and selector visibility scenarios on independent temporary source mutations. All 13 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
+
+## Destroyed views and stress fixtures
+
+A public view handle retains only a detachable lifetime cell after `destroy()`, not the original mounting scope. The Chromium-only `test/browser/resource_lifetime.py` uses CDP garbage collection and WeakRef reachability to check 60 controller/view cycles with 45 retained destroyed handles, including open selectors and active keyboard scrub. It checks release of positioning callbacks and observers, as well as native media and detached root reachability. It also checks a 10,000-row playlist for stable row identity on metadata edits and correct ordering after a move. Its timing samples use minimal fixture styles, not a production layout or device benchmark; the renderer still creates all playlist rows. This is not a universal proof of zero leaks.

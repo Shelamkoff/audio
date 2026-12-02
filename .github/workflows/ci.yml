@@ -70,3 +70,5 @@ jobs:
       - run: python test/browser/pages_network.py
       - run: python scripts/mutate-dom.py
         if: matrix.browser == 'chromium'
+      - run: python test/browser/resource_lifetime.py
+        if: matrix.browser == 'chromium'

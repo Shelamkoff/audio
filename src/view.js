@@ -40,6 +40,18 @@ function normalizeOptions(options) {
   return {layout,timeline,theme,showArtwork,text};
 }
 
+/** @typedef {{target:HTMLElement|null,dispose:(()=>void)|null}} ViewLifetime */
+/** @param {ViewLifetime} lifetime @returns {AudioPlayerView} */
+function viewHandle(lifetime) {
+  // Retaining the public handle after destroy must not retain the mounting
+  // scope, player, detached DOM nodes or host document.
+  return Object.freeze({
+    destroy(){const dispose=lifetime.dispose;lifetime.dispose=null;lifetime.target=null;dispose?.();},
+    /** @param {PlayerTheme} nextTheme */
+    setTheme(nextTheme){validateTheme(nextTheme);if(!lifetime.target)throw new DOMException('View is destroyed','InvalidStateError');lifetime.target.dataset.theme=nextTheme;}
+  });
+}
+
 /**
  * Mount an independent DOM representation of the headless player. The host
  * remains responsible for destroying the player and revoking Blob URLs.
@@ -384,11 +396,5 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const unsubscribe=player.subscribe(update);
   try { update(player.state); holder.append(root); }
   catch(error) { rate.destroy();abort.abort();unsubscribe();root.remove();throw error; }
-  /** @type {HTMLElement|null} */ let themeTarget=root;
-  /** @type {(()=>void)|null} */ let cleanup=()=>{disposed=true;rate.destroy();const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;themeTarget=null;};
-  return Object.freeze({
-    destroy(){const dispose=cleanup;cleanup=null;dispose?.();},
-    /** @param {PlayerTheme} nextTheme */
-    setTheme(nextTheme){validateTheme(nextTheme);if(!themeTarget)throw new DOMException('View is destroyed','InvalidStateError');themeTarget.dataset.theme=nextTheme;}
-  });
+  return viewHandle({target:root,dispose:()=>{disposed=true;rate.destroy();const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});abort.abort();unsubscribe();artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;}});
 }
