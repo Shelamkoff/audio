@@ -26,6 +26,8 @@
   ],
   "scripts": {
     "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=src/index.js --test-coverage-include=src/player.js --test-coverage-include=src/playback-order.js --test-coverage-include=src/playlist.js --test-coverage-include=src/waveform.js --test-coverage-include=src/waveform-loader.js --test-coverage-branches=90 --test-coverage-lines=95 --test-coverage-functions=90",
+    "test:mutation": "node scripts/mutate-core.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:types": "tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir types",
     "prepack": "npm run build:types",

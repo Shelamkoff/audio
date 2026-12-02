@@ -151,6 +151,19 @@ npm run build:types
 npm pack
 ```
 
+### Core coverage and mutation checks
+
+Run the following quality gates using Node.js 22.x (the version family used for the coverage and mutation CI job):
+
+```sh
+npm run test:coverage
+npm run test:mutation
+```
+
+Coverage thresholds for the aggregate headless modules are 95% lines, 90% branches and 90% functions. The report lists each module separately; DOM view and selector code are covered by browser scenarios, not by this headless measurement.
+
+The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 39 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score.
+
 Browser integration checks (optional Python Playwright dependency; use the CI-pinned version):
 
 ```sh
@@ -160,11 +173,13 @@ python test/browser/smoke.py
 python test/browser/view.py
 python test/browser/scrub.py
 python test/browser/choice.py
+python test/browser/choice_lifecycle.py
+python test/browser/choice_visibility.py
 python test/browser/waveform.py
 python test/browser/loader.py
 ```
 
-Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The six offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The eight offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 

@@ -1,0 +1,94 @@
+// A dependency-free, curated mutation gate for the headless contract.
+// This is not a general mutation engine or a whole-library mutation score.
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const mutants=[
+  ['player.js','reuse sources across a changed base','sameBase?this.#urls:undefined','this.#urls'],
+  ['player.js','reuse a replaced audio URL','cached && cached.src===track.src?cached.url','cached?cached.url'],
+  ['player.js','skip updated artwork validation','if(track.artwork!==undefined && cached?.artwork!==track.artwork)resolveMediaUrl(track.artwork,base);',''],
+  ['player.js','ignore range end changes','old.start===start && old.end===end','old.start===start'],
+  ['player.js','drop earlier subscriber registration boundary','revision<=subscription.after || !this.#listeners.has(key)','!this.#listeners.has(key)'],
+  ['player.js','lose queued notifications','index<this.#notifications.length','index<1'],
+  ['player.js','ignore an actual playing event',"this.#status='playing'; this.#buffering=false;\n    } else if (type==='waiting'","this.#buffering=false;\n    } else if (type==='waiting'"],
+  ['player.js','mark ready media as buffering','&& media.readyState<3) this.#buffering=true',') this.#buffering=true'],
+  ['player.js','clear buffering on stale canplay',"type==='canplay' && media.readyState>=3","type==='canplay'"],
+  ['player.js','keep playing intent after a native pause',"this.#intent=false; this.#buffering=false; this.#status='paused'; }","this.#buffering=false; this.#status='paused'; }"],
+  ['player.js','prefer play rejection over native failure','const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);','const reason = error ?? (nativeError ? nativeFailure(nativeError.code) : nativeFailure(1));'],
+  ['player.js','accept a resolved play on paused media','if (nativeError || error || this.#media.paused)','if (nativeError || error)'],
+  ['player.js','mark decode failure recoverable',"code:'decode',message:'Audio decoding failed',recoverable:false","code:'decode',message:'Audio decoding failed',recoverable:true"],
+  ['player.js','do not roll back default playback rate','media.defaultPlaybackRate=defaultBefore; media.playbackRate=before;','media.playbackRate=before;'],
+  ['player.js','choose the later endpoint on equal seek distance','seconds-end<=start-seconds?end:start','seconds-end<start-seconds?end:start'],
+  ['player.js','seek during scrub preview','session.time=player.#seekTarget(seconds);player.#emit();','session.time=player.#seekTarget(seconds);player.#audio().currentTime=session.time;player.#emit();'],
+  ['player.js','discard original playback intent on navigation during scrub','const resume = this.#scrub?.resume ?? this.#intent; this.#load(id);','const resume = this.#intent; this.#load(id);'],
+  ['player.js','reload a fully seekable repeated recording','if (!reuse) this.#load(next);','this.#load(next);'],
+  ['playback-order.js','lose selected leader when replacing shuffle','next.unshift(selected);','next.push(selected);'],
+  ['playback-order.js','wrap manual navigation when repeat is off',"if (repeat !== 'all') return null;",""],
+  ['playlist.js','accept credentialed media URLs',' || parsed.username || parsed.password',''],
+  ['playlist.js','accept duplicate occurrence IDs',"if (index.has(track.id)) throw new TypeError('Duplicate track ID');",""],
+  ['playlist.js','allow mutation of a canonical track','const result = Object.freeze(track);','const result = track;'],
+  ['waveform.js','ignore negative PCM peaks','Math.max(peak, Math.abs(sample))','Math.max(peak, sample)'],
+  ['waveform.js','omit amplitude clipping','peaks[i] = Math.min(1, peak);','peaks[i] = peak;'],
+  ['waveform.js','lose samples at fractional bin boundaries','Math.floor((i + 1) * length / count)','Math.floor(length / count) * (i + 1)'],
+  ['waveform.js','ignore all channels except the first','for (const channel of inputs) {','for (const channel of inputs.slice(0,1)) {'],
+  ['waveform.js','accept changed waveform lengths',"if (values.length !== length) throw new TypeError('Waveform length changed during normalization');",""],
+  ['waveform-loader.js','accept partial HTTP response','response.status !== 200 || !body','!body'],
+  ['waveform-loader.js','ignore declared content length',"Number(response.headers.get('content-length')) > maxBytes","false"],
+  ['waveform-loader.js','drop byte offset during response collection','buffer.set(value,length);','buffer.set(value,0);'],
+  ['waveform-loader.js','do not cancel an in-flight response read','const abort = () => { void reader.cancel(signal?.reason).catch(() => {}); };','const abort = () => {};'],
+  ['waveform-loader.js','do not release the reader lock','reader.releaseLock();',''],
+  ['waveform-loader.js','ignore decoded duration limit','audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>maxSamples'],
+  ['waveform-loader.js','ignore channel count in decoded sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length>maxSamples'],
+  ['waveform-loader.js','reject the inclusive sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>=maxSamples'],
+  ['waveform-loader.js','abort completed provider jobs','if(old&&!old.settled)old.controller.abort();','if(old)old.controller.abort();'],
+  ['waveform-loader.js','publish stale provider result after normalization','const peaks=normalizeWaveform(waveform);\n      if (!isCurrent(current)) return;','const peaks=normalizeWaveform(waveform);'],
+  ['waveform-loader.js','trust overridable Blob size','size=sizeGetter.call(source);','size=source.size;']
+];
+
+const workspace=mkdtempSync(join(tmpdir(),'audio-mutation-'));
+let failed=false;
+try {
+  mkdirSync(join(workspace,'src'));mkdirSync(join(workspace,'test'));
+  writeFileSync(join(workspace,'package.json'),JSON.stringify({type:'module'}));
+  const originals=new Map();
+  for(const name of readdirSync(join(root,'src')).filter(name=>name.endsWith('.js'))) {
+    const source=readFileSync(join(root,'src',name),'utf8');
+    originals.set(name,source);writeFileSync(join(workspace,'src',name),source);
+  }
+  const tests=readdirSync(join(root,'test')).filter(name=>name.endsWith('.test.js')).sort();
+  if(!tests.length)throw Error('No core tests found');
+  for(const name of tests)copyFileSync(join(root,'test',name),join(workspace,'test',name));
+  const args=['--test','--test-reporter=tap',...tests.map(name=>join('test',name))];
+  const env={...process.env};delete env.NODE_V8_COVERAGE;delete env.NODE_OPTIONS;
+  function run(){return spawnSync(process.execPath,args,{cwd:workspace,env,encoding:'utf8',timeout:10000,maxBuffer:4*1024*1024});}
+  const baseline=run();
+  if(baseline.error||baseline.status!==0)throw Error('Unmutated suite must pass:\n'+(baseline.error??baseline.stdout+baseline.stderr));
+  console.log('Baseline passed. Running '+mutants.length+' independent mutants.');
+  let killed=0,survived=0,invalid=0;
+  for(const [file,label,from,to] of mutants) {
+    const original=originals.get(file);
+    if(!original||from===to||original.split(from).length!==2) {
+      console.error('INVALID '+file+': '+label+' (replacement not unique)');invalid++;continue;
+    }
+    const path=join(workspace,'src',file);
+    writeFileSync(path,original.replace(from,()=>to));
+    let result;
+    try{result=run();}finally{writeFileSync(path,original);}
+    const output=result.stdout+'\n'+result.stderr;
+    // Do not score timeouts, import/syntax failures, or runner crashes as kills.
+    if(!result.error&&result.status===1&&output.includes("code: 'ERR_ASSERTION'")) {
+      killed++;console.log('KILLED '+file+': '+label);
+    } else if(!result.error&&result.status===0) {
+      survived++;console.error('SURVIVED '+file+': '+label);
+    } else {
+      invalid++;console.error('INCONCLUSIVE '+file+': '+label+'\n'+(result.error??output.slice(-2200)));
+    }
+  }
+  console.log(`Curated mutants: ${killed} killed, ${survived} survived, ${invalid} inconclusive/invalid, ${mutants.length} total.`);
+  failed=killed!==mutants.length;
+} finally {rmSync(workspace,{recursive:true,force:true});}
+if(failed)process.exitCode=1;

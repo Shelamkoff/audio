@@ -27,6 +27,10 @@ jobs:
           package-manager-cache: false
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: npm run test:coverage
+        if: matrix.node == '22.x'
+      - run: npm run test:mutation
+        if: matrix.node == '22.x'
       - run: npm run typecheck
       - run: npm pack --dry-run
   browsers:
