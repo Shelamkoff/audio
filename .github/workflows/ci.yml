@@ -64,6 +64,8 @@ jobs:
       - run: python test/browser/integration_contract.py
       - run: python test/browser/scrub.py
       - run: python test/browser/choice.py
+      - run: python test/browser/choice_style.py
+        if: matrix.browser == 'chromium'
       - run: python test/browser/choice_lifecycle.py
       - run: python test/browser/choice_visibility.py
       - run: python test/browser/waveform.py

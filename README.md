@@ -124,7 +124,7 @@ Public CSS custom properties inherit from the host container or can be set direc
 | Progress and volume | `--audio-progress-track`, `--audio-progress-fill`, `--audio-progress-thumb`, `--audio-progress-height`, `--audio-progress-thumb-size`, `--audio-volume-height`, `--audio-volume-thumb-size` |
 | Playlist | `--audio-track-selected-bg`, `--audio-track-height`, `--audio-track-radius` |
 | Density | `--audio-row-gap`, `--audio-secondary-control-size`, `--audio-touch-control-size` |
-| Custom selector | `--audio-select-bg`, `--audio-select-hover-bg`, `--audio-select-panel-bg`, `--audio-select-panel-text`, `--audio-select-radius`, `--audio-select-shadow`, `--audio-select-min-width`, `--audio-select-max-width`, `--audio-select-max-height`, `--audio-select-panel-padding`, `--audio-select-option-height`, `--audio-select-option-padding`, `--audio-select-option-radius` |
+| Custom selector | `--audio-select-bg`, `--audio-select-hover-bg`, `--audio-select-selected-bg`, `--audio-select-active-bg`, `--audio-select-active-text`, `--audio-select-panel-bg`, `--audio-select-panel-text`, `--audio-select-radius`, `--audio-select-shadow`, `--audio-select-min-width`, `--audio-select-max-width`, `--audio-select-max-height`, `--audio-select-panel-padding`, `--audio-select-option-height`, `--audio-select-option-padding`, `--audio-select-option-radius` |
 | Typography | `--audio-font-family`, `--audio-font-size`, `--audio-line-height`, `--audio-title-size`, `--audio-secondary-size`, `--audio-time-size` |
 
 Containers and rows have no borders by default. Set `--audio-border-width` and `--audio-border` to opt into an outer border. Pointer focus is unboxed; keyboard focus has a visible underline. Playback speed uses a themed popup rather than the operating-system option list. On engines supporting the Popover API it renders in the top layer without being clipped by parent overflow; older engines use an inline fallback.
@@ -179,6 +179,7 @@ python test/browser/view_lifecycle.py
 python test/browser/integration_contract.py
 python test/browser/scrub.py
 python test/browser/choice.py
+python test/browser/choice_style.py
 python test/browser/choice_lifecycle.py
 python test/browser/choice_visibility.py
 python test/browser/waveform.py
@@ -187,10 +188,12 @@ python test/browser/loader.py
 
 Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The ten offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
 
-The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises 15 curated independent mutations of playlist focus, scrub ownership, waveform rendering, artwork identity, and custom selector lifecycle contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification. The Chromium-only `python test/browser/resource_lifetime.py` checks repeated mount/destroy reachability (CDP GC) and a 10,000-row playlist. This uses minimal fixture styles and complements, rather than replaces, the visual scenarios.
+The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises 18 curated independent mutations of playlist focus, scrub ownership, waveform rendering, artwork identity, custom selector lifecycle and option styling contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification. The Chromium-only `python test/browser/resource_lifetime.py` checks repeated mount/destroy reachability (CDP GC) and a 10,000-row playlist. This uses minimal fixture styles and complements, rather than replaces, the visual scenarios.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 
 See [architecture and contract](docs/architecture.md).
 
 MIT
+
+The shared custom selector uses borderless options with a filled active descendant and a separate selected-value check. Customize `--audio-select-active-bg` and `--audio-select-active-text` as a contrast-preserving pair (defaults to the player accent/on-accent); `--audio-select-selected-bg` controls the committed option background. The keyboard focus indicator on the trigger is retained. Forced-colors mode uses the system highlight and text colors for options and retains accessibility borders on the panel and trigger.

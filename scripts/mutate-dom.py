@@ -16,6 +16,7 @@ VIEW = 'view_lifecycle.py'
 CHOICE = 'choice_lifecycle.py'
 VISIBILITY = 'choice_visibility.py'
 INTEGRATION = 'integration_contract.py'
+STYLE = 'choice_style.py'
 MUTANTS = (
     (VIEW, 'view.js', 'read document focus instead of shadow focus',
      'const focused=treeFocus(), documentFocus=doc.activeElement;',
@@ -53,6 +54,14 @@ MUTANTS = (
      'if(positionFrame!==null)win?.cancelAnimationFrame(positionFrame);', ''),
     (VISIBILITY, 'view-choice.js', 'retain the visibility observer after close',
      'visibilityObserver?.disconnect();visibilityObserver=null;', 'visibilityObserver=null;'),
+    (STYLE, 'styles.css', 'restore inset border on active option',
+     '.audio-choice__option[data-active] { background:',
+     '.audio-choice__option[data-active] { box-shadow: inset 0 -2px 0 currentColor; background:'),
+    (STYLE, 'styles.css', 'remove contrast-bearing active fill',
+     'background: var(--audio-select-active-bg, var(--audio-accent, var(--_audio-accent, CanvasText)));',
+     'background: transparent;'),
+    (STYLE, 'styles.css', 'make selected check invisible against active fill',
+     '.audio-choice__option[data-active] .audio-choice__check { color: currentColor; }', ''),
 )
 
 
@@ -75,9 +84,9 @@ def main():
         shutil.copytree(ROOT / 'src', workspace / 'src')
         target = workspace / 'test' / 'browser'
         target.mkdir(parents=True)
-        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION):
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE):
             shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
-        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION):
+        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE):
             result = run(workspace, scenario)
             if result is None or result.returncode or 'SKIP:' in result.stdout:
                 print('Baseline must pass without skips: ' + scenario, file=sys.stderr)

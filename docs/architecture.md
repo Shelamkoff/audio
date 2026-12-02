@@ -108,7 +108,7 @@ The Node.js 22 CI job enforces aggregate coverage of at least 95% lines, 90% bra
 
 ## DOM regression and mutation checks
 
-The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 15 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
+The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 18 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
 
 ## Retained headless handles and collection
 
