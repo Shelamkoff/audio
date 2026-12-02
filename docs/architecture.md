@@ -129,3 +129,7 @@ The package exports the headless runtime, the optional view and the stylesheet. 
 ## Consistent artwork identity across documents
 
 `PlayerState.currentArtwork` is a readonly absolute requested artwork URL or null, resolved together with media sources against the controller's explicitly validated document base. Source records cache the validated artwork URL as well as the raw field. Every view uses that snapshot rather than re-resolving against its own document; disabled artwork does not initiate a request. Explicit playlist replacement can change only the resolved artwork even when the audio URL and canonical track object are unchanged, publishing a new snapshot without reloading or pausing audio. The unit test and Chromium integration scenario cover rebasing, independent iframe bases, removal and the no-artwork view. Installed-package type checks and the core mutation gate cover the new field.
+
+## Selector scroll continuity
+
+Native top-layer positioning restores the prior scroll offset after measuring the panel's natural size. If a previously visible active option becomes clipped by a height constraint, placement reveals it within the actual client area without committing the choice. Deliberate manual scrolling away from the active option survives anchor movement; keyboard navigation explicitly reveals the active option. The inline fallback keeps keyboard scrolling but does not guarantee viewport-aware placement. See `test/browser/choice_scroll.py`.

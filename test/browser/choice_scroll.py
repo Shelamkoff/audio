@@ -24,10 +24,11 @@ def measure(page):
     }''')
 
 
-def mount(page, fallback=False):
+def mount(page, fallback=False, theme="standalone"):
     page.set_content('<main id="host" style="margin:20px auto;width:220px;display:flex;justify-content:end"></main>')
+    page.add_style_tag(content='html{font-family:system-ui,sans-serif;color-scheme:light dark}')
     page.add_style_tag(content=CSS)
-    page.evaluate('''async ({source,fallback})=>{
+    page.evaluate('''async ({source,fallback,theme})=>{
       const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
       const {createChoice}=await import(url);URL.revokeObjectURL(url);
       const options=['0.5','0.75','1','1.25','1.5','1.75','2'].map(value=>({value,label:value+'×'}));
@@ -37,9 +38,11 @@ def mount(page, fallback=False):
         if(fallback)HTMLElement.prototype.showPopover=undefined;
         choice=createChoice(document,'Speed',value=>{commits.push(value);choice.update(options,value);});
       } finally {HTMLElement.prototype.showPopover=original;}
-      document.querySelector('#host').append(choice.element);choice.update(options,'1');
+      const host=document.querySelector('#host');
+      if(theme!=='standalone'){host.className='audio-player';host.dataset.theme=theme;}
+      host.append(choice.element);choice.update(options,'1');
       window.choice=choice;window.panel=choice.element.querySelector('[role=listbox]');
-    }''', {'source':SOURCE,'fallback':fallback})
+    }''', {'source':SOURCE,'fallback':fallback,'theme':theme})
 
 
 with sync_playwright() as playwright:
@@ -48,10 +51,10 @@ with sync_playwright() as playwright:
     page.set_default_timeout(5000)
     errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
     assert page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"), 'Native popover required for placement regression'
-    for scheme in ('light','dark'):
+    for scheme, theme in (('light','standalone'),('dark','standalone'),('light','light'),('dark','dark')):
         page.emulate_media(color_scheme=scheme)
         page.set_viewport_size({'width':320,'height':500})
-        mount(page)
+        mount(page,theme=theme)
         control=page.get_by_role('combobox',name='Speed')
         control.click();page.keyboard.press('End');settle(page)
         before=measure(page)
