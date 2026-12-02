@@ -85,3 +85,7 @@ The response reader is explicitly canceled on abort and releases its lock and ab
 ## Repeat without redundant resource reload
 
 On natural completion, repeating the same finite positive-duration source with a single seekable interval covering the entire recording uses native `play()` to restart the ended media element, retaining its loaded metadata and buffer. Nonseekable, partial-range and different-source transitions retain the existing resource-loading path. An ended notification must correspond to paused, ended media with active playback intent. Unit tests cover repeat-one, single-item repeat-all, and the fallback; the real-media smoke test asserts that a same-source repeat does not call `load()` again.
+
+## Waveform provider cancellation lifetime
+
+A provider's AbortSignal represents an in-flight waveform analysis, not the lifetime of the selected track. Once the provider returns peaks or null, or fails, subsequent selection changes and binding disposal do not abort that completed job. Pending work still receives cancellation exactly once. Disposal during a synchronous abort listener prevents replacement work from being installed. Regression coverage is in `test/waveform-loader.test.js`.

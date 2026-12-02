@@ -97,7 +97,7 @@ export async function loadAudioWaveform(source, options = {}) {
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./playlist.js').Track} Track */
 /** @typedef {{load:(track:Track,signal:AbortSignal)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
-/** @typedef {{track:Track,controller:AbortController}} Job */
+/** @typedef {{track:Track,controller:AbortController,settled:boolean}} Job */
 
 /**
  * Opt in once per controller, not once per view. The host chooses how to load
@@ -112,7 +112,7 @@ export function bindAudioWaveforms(player, options) {
   const {load,onError}=options;
   /** @type {Job|null} */ let job=null;
   let disposed=false;
-  const cancel=()=>{const old=job;job=null;old?.controller.abort();};
+  const cancel=()=>{const old=job;job=null;if(old&&!old.settled)old.controller.abort();};
   /** @param {Job} candidate */
   function isCurrent(candidate) {
     const track=player.state.currentTrack;
@@ -125,14 +125,17 @@ export function bindAudioWaveforms(player, options) {
     if (!track || track.waveform!==undefined) { cancel(); return; }
     if (job?.track.id===track.id && job.track.src===track.src) return;
     cancel();
-    const current={track,controller:new AbortController()};job=current;
+    if(disposed)return;
+    const current={track,controller:new AbortController(),settled:false};job=current;
     void Promise.resolve().then(async()=>{
       if (!isCurrent(current)) return;
       const waveform=await load(track,current.controller.signal);
+      current.settled=true;
       if (!isCurrent(current) || waveform===null) return;
       const state=player.state;
       if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform}));
     }).catch(error=>{
+      current.settled=true;
       if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }
     });
   }

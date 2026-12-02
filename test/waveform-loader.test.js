@@ -93,3 +93,30 @@ test('aborting during native decode rejects promptly and consumes a later decode
     decoding.reject(Error('native decode finished after abort'));await tick();
   } finally { if(previous===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previous; }
 });
+
+test('settled waveform providers are not aborted after success, failure or opt-out', async () => {
+  for (const outcome of ['success','failure','skip']) {
+    const {player}=setup();
+    const signals=[]; const errors=[]; let aborted=0;
+    const dispose=bindAudioWaveforms(player,{
+      load:(t,signal)=>{
+        signals.push(signal);signal.addEventListener('abort',()=>{aborted++;},{once:true});
+        if(t.id==='b')return new Promise(()=>{});
+        if(outcome==='failure')throw Error('analysis failed');
+        return outcome==='success'?[.5]:null;
+      },
+      onError:error=>errors.push(error)
+    });
+    await tick();
+    assert.equal(signals.length,1);
+    assert.equal(signals[0].aborted,false,outcome);
+    assert.equal(errors.length,outcome==='failure'?1:0);
+    player.select('b');await tick();
+    assert.equal(signals.length,2);
+    assert.equal(aborted,0,outcome);
+    dispose();dispose();
+    assert.equal(signals[1].aborted,true);
+    assert.equal(aborted,1);
+    player.destroy();
+  }
+});
