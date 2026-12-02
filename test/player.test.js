@@ -257,3 +257,26 @@ test('begin while play is pending aborts previous promise and resumes exactly on
   scrub.preview(15);const done=scrub.commit();media.plays[0].reject(new DOMException('late','AbortError'));media.plays[1].resolve();await done;
   assert.equal(media.currentTime,15);assert.equal(player.state.status,'playing');assert.equal(media.plays.length,2);
 });
+
+test('changing seekable windows re-clamps scrub preview without writing native time', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  const scrub=player.beginScrub();scrub.preview(95);
+  media.seekable=ranges([20,60],[100,120]);media.fire('progress');
+  assert.equal(player.state.scrubTime,100);
+  media.seekable=ranges([20,60]);media.fire('progress');
+  assert.equal(player.state.scrubTime,60);
+  assert.equal(media.currentTime,0);
+  const done=scrub.commit();media.plays.at(-1).resolve();await done;
+  assert.equal(media.currentTime,60);
+});
+
+test('commit at duration does not resume when native currentTime lags the requested seek', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  let requested=null;
+  Object.defineProperty(media,'currentTime',{get:()=>10,set:value=>{requested=value;}});
+  const scrub=player.beginScrub();scrub.preview(120);
+  const done=scrub.commit();
+  // Settle an unexpected extra play so the regression fails without hanging.
+  if(media.plays.length>1)media.plays.at(-1).resolve();
+  await done;assert.equal(requested,120);assert.equal(media.plays.length,1);assert.equal(media.paused,true);
+});

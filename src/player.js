@@ -300,12 +300,13 @@ export class AudioPlayer {
     this.#scrub=null;
     const media=this.#audio();
     try {
+      const target=commit?this.#seekTarget(session.time):media.currentTime;
       if (commit) {
-        media.currentTime=this.#seekTarget(session.time);
+        media.currentTime=target;
         if(this.#status==='ended' && !media.ended)this.#status='paused';
       }
       // Explicitly seeking to the end must not restart the recording.
-      if(session.resume && !media.error && !media.ended && (!Number.isFinite(media.duration)||media.currentTime<media.duration)) {
+      if(session.resume && !media.error && !media.ended && (!Number.isFinite(media.duration)||target<media.duration)) {
         await this.#start(); return;
       }
     } finally { this.#emit(); }
@@ -352,7 +353,10 @@ export class AudioPlayer {
       if (type === 'volumechange' || type === 'ratechange') this.#emit();
       return;
     }
-    if(this.#scrub && media.seekable.length===0)this.#scrub=null;
+    if(this.#scrub) {
+      if(media.seekable.length===0 || media.error)this.#scrub=null;
+      else this.#scrub.time=this.#seekTarget(this.#scrub.time);
+    }
     if (type === 'error' && media.error) {
       const pending=this.#pending; this.#pending=null; this.#scrub=null; this.#intent=false; this.#buffering=false;
       this.#error=nativeFailure(media.error.code); this.#status='error'; pending?.reject(asException(this.#error));
