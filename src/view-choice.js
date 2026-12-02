@@ -27,6 +27,7 @@ export function createChoice(doc,label,onSelect) {
   const lifetime=new Abort();const events={signal:lifetime.signal};
   /** @type {AbortController|null} */ let openEvents=null;
   /** @type {ResizeObserver|null} */ let observer=null;
+  /** @type {IntersectionObserver|null} */ let visibilityObserver=null;
   /** @type {readonly Choice[]} */ let choices=[];
   /** @type {HTMLElement[]} */ let nodes=[];
   /** @type {DOMRect|null} */ let anchorRect=null;
@@ -93,6 +94,7 @@ export function createChoice(doc,label,onSelect) {
     if(opening)openingCancelled=true;
     if(!opened)return;
     opened=false;openEvents?.abort();openEvents=null;observer?.disconnect();observer=null;
+    visibilityObserver?.disconnect();visibilityObserver=null;
     if(positionFrame!==null)win?.cancelAnimationFrame(positionFrame);
     positionFrame=null;anchorRect=null;
     trigger.setAttribute('aria-expanded','false');trigger.removeAttribute('aria-activedescendant');
@@ -148,6 +150,17 @@ export function createChoice(doc,label,onSelect) {
     win?.visualViewport?.addEventListener('resize',place,options);
     win?.visualViewport?.addEventListener('scroll',place,options);
     if(topLayer&&win?.ResizeObserver){observer=new win.ResizeObserver(place);observer.observe(trigger);observer.observe(panel);}
+    // A top-layer panel may escape clipping, but its trigger must remain
+    // visible through every ancestor scroller. Observe both native and inline
+    // presentations; ignore callbacks queued by a previous open lifetime.
+    if(win?.IntersectionObserver){
+      const current=new win.IntersectionObserver(entries=>{
+        if(!opened||visibilityObserver!==current)return;
+        const entry=entries[entries.length-1];
+        if(entry&&(!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0))close();
+      });
+      visibilityObserver=current;current.observe(trigger);
+    }
     const selectedIndex=choices.findIndex(choice=>choice.value===value);
     // Host updates during focus/beforetoggle take precedence over a stale
     // requested index, including when the same choices acquire a new value.

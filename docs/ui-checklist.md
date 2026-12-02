@@ -38,4 +38,6 @@ Playback speed and the demo theme use the same controlled select-only combobox. 
 
 `test/browser/choice_lifecycle.py` independently exercises canceled native opening, reentrant host callbacks, position-only layout shifts, stale choice rejection, frame cancellation, and the inline fallback.
 
+When supported, an open selector observes its trigger's intersection with the viewport and ancestor clipping regions. It closes without committing when the trigger becomes fully clipped; partial visibility does not dismiss it. The visibility observer is released on close or destruction. `test/browser/choice_visibility.py` covers both the native popover and the inline fallback.
+
 References: [WAI-ARIA APG select-only combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/), [Popover API](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using).
