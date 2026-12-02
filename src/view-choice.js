@@ -158,7 +158,7 @@ export function createChoice(doc,label,onSelect) {
         if(!opened||visibilityObserver!==current)return;
         const entry=entries[entries.length-1];
         if(entry&&(!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0))close();
-      });
+      },{threshold:[0,Number.EPSILON]});
       visibilityObserver=current;current.observe(trigger);
     }
     const selectedIndex=choices.findIndex(choice=>choice.value===value);

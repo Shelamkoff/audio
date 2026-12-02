@@ -14,7 +14,7 @@ with sync_playwright() as playwright:
     page.add_style_tag(content='''
         .audio-choice { display: inline-flex; position: relative; }
         .audio-choice__trigger, .audio-choice__option { min-height: 32px; }
-        .audio-choice__panel { padding: 4px; background: white; }
+        .audio-choice__panel { position: absolute; inset-block-start: 100%; padding: 4px; background: white; }
         .audio-choice__panel[popover] { position: fixed; inset: auto; margin: 0; }
     ''')
     page.evaluate('''async source=>{
@@ -49,7 +49,9 @@ with sync_playwright() as playwright:
         page.evaluate("document.querySelector('#scroll').scrollTop=8")
         page.wait_for_timeout(150)
         assert page.evaluate('opened()')
-        page.evaluate("document.querySelector('#scroll').scrollTop=100")
+        # At exactly the clipping edge the IntersectionObserver specification
+        # still permits isIntersecting=true with zero intersection area.
+        page.evaluate("document.querySelector('#scroll').scrollTop=32")
         # The anchor is still inside the viewport, but outside its scroller.
         assert page.evaluate('c.trigger.getBoundingClientRect().top>0')
         page.wait_for_function('!opened()')
