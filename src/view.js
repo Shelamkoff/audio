@@ -77,7 +77,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const progress=element('progress','audio-player__buffer'); progress.setAttribute('aria-label',text.buffered); progress.max=1; progress.value=0;
   const seek=slider(text.seek,'audio-player__seek'); seek.min='0'; seek.max='1'; seek.step='any'; seek.value='0'; seek.disabled=true;
   const seekArea=element('div','audio-player__seek-area');
-  const graphic=createTimelineGraphic(doc); seekArea.append(graphic.element,seek);
+  const graphic=createTimelineGraphic(doc);
+  const progressRail=element('div','audio-player__progress-rail'); progressRail.setAttribute('aria-hidden','true');
+  seekArea.append(graphic.element,progressRail,seek);
   const times=element('div','audio-player__times'); const elapsed=element('span'); const duration=element('span'); times.append(elapsed,duration); timeline.append(progress,seekArea,times); main.append(timeline);
   const transport=element('div','audio-player__transport'); const previous=iconButton(text.previous,'previous'); const next=iconButton(text.next,'next'); transport.append(previous,next);
   const settings=element('div','audio-player__settings');
@@ -104,16 +106,16 @@ export function mountAudioPlayer(holder, player, options = {}) {
   /** @type {string|null} */ let selectedId=null;
   let disposed=false;
   let localError='';
-  /** @type {{pointerId:number,session:ScrubSession}|null} */ let gesture=null;
+  /** @type {{pointerId:number,session:ScrubSession}|{pointerId:null,session:ScrubSession,keys:Set<string>}|null} */ let gesture=null;
   function detachGesture() {
     const old=gesture; gesture=null;
-    if(old && seek.hasPointerCapture(old.pointerId)) seek.releasePointerCapture(old.pointerId);
+    if(old && old.pointerId!==null && seek.hasPointerCapture(old.pointerId)) seek.releasePointerCapture(old.pointerId);
     delete seekArea.dataset.dragging;
     return old;
   }
   /** @param {PointerEvent} event */
   function pointerTime(event) {
-    const rect=seek.getBoundingClientRect();
+    const rect=(seekArea.dataset.timeline==='waveform'?graphic.element:progressRail).getBoundingClientRect();
     const min=Number(seek.min), max=Number(seek.max);
     return min+(max-min)*Math.max(0,Math.min(1,(event.clientX-rect.left)/Math.max(1,rect.width)));
   }
@@ -122,7 +124,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const old=detachGesture();
     if(old)run(()=>commit?old.session.commit():old.session.cancel());
   }
-  /** @param {HTMLInputElement} input @param {number} fraction */
+  /** @param {HTMLElement} input @param {number} fraction */
   function fillRange(input,fraction) {
     input.style.setProperty('--_audio-range-value',Math.max(0,Math.min(1,fraction))*100+'%');
   }
@@ -214,14 +216,16 @@ export function mountAudioPlayer(holder, player, options = {}) {
     previous.disabled=!state.canPrevious||destroyed; next.disabled=!state.canNext||destroyed;
     const range=state.seekable.length===1 ? state.seekable[0] : undefined;
     const canSeek=available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error';
+    if(gesture && !canSeek)finishGesture(false);
     const waveform=track?.waveform;
     const useWave=timelineMode==='waveform' && waveform!==undefined && canSeek && range!==undefined && state.duration!==null && state.duration>0 && range.start===0 && range.end>=state.duration;
     seekArea.dataset.timeline=useWave?'waveform':'progress';
+    progressRail.hidden=useWave;
     const position=state.scrubTime??state.currentTime;
     graphic.update(useWave?waveform:undefined,useWave&&state.duration?position/state.duration:0);
     seek.disabled=!canSeek;
-    if (canSeek && range) {const end=useWave&&state.duration!==null?state.duration:range.end;seek.min=String(range.start);seek.max=String(end);seek.value=String(Math.max(range.start,Math.min(position,end)));fillRange(seek,(seek.valueAsNumber-range.start)/(end-range.start));}
-    else {seek.min='0';seek.max='1';seek.value='0';fillRange(seek,0);}
+    if (canSeek && range) {const end=useWave&&state.duration!==null?state.duration:range.end;seek.min=String(range.start);seek.max=String(end);seek.value=String(Math.max(range.start,Math.min(position,end)));fillRange(seekArea,(seek.valueAsNumber-range.start)/(end-range.start));}
+    else {seek.min='0';seek.max='1';seek.value='0';fillRange(seekArea,0);}
     elapsed.textContent=formatTime(position); duration.textContent=state.isLive?text.live:formatTime(state.duration);
     seek.setAttribute('aria-valuetext',elapsed.textContent+' / '+duration.textContent);
     progress.max=state.duration!==null&&state.duration>0?state.duration:1;
@@ -230,7 +234,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     let bufferEnd=range?.start??0;
     if(canSeek && range)for(const buffered of state.buffered){if(buffered.start>bufferEnd)break;bufferEnd=Math.max(bufferEnd,buffered.end);}
     const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(Number(seek.max)-range.start))):0;
-    seek.style.setProperty('--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
+    seekArea.style.setProperty('--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
     shuffle.disabled=destroyed; shuffle.setAttribute('aria-pressed',String(state.shuffle));
     const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]); repeat.dataset.active=String(state.repeat!=='off'); repeat.disabled=destroyed;
     setControlIcon(mute,state.muted?'muted':'volume'); mute.title=state.muted?text.unmute:text.mute; mute.setAttribute('aria-pressed',String(state.muted)); mute.disabled=destroyed; volume.disabled=destroyed; volume.value=String(state.volume);fillRange(volume,state.volume);
@@ -256,7 +260,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
   // Own pointer gestures so native range input does not seek on each movement.
   // The range remains a native focusable control for keyboard/assistive input.
   seek.addEventListener('pointerdown',event=>{
-    if(seek.disabled||!event.isPrimary||event.button!==0||gesture)return;
+    if(seek.disabled||event.button!==0)return;
+    if(!event.isPrimary||gesture){event.preventDefault();return;}
     event.preventDefault();seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
     try {
       const session=player.beginScrub();
@@ -276,7 +281,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   seek.addEventListener('pointercancel',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
   seek.addEventListener('lostpointercapture',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
   doc.defaultView?.addEventListener('blur',()=>finishGesture(false),eventOptions);
-  seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;},eventOptions);
+  seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;finishGesture(false);},eventOptions);
   seek.addEventListener('input',()=>{if(!gesture)run(()=>player.seek(seek.valueAsNumber));},eventOptions);
   seek.addEventListener('keydown',event=>{
     delete seekArea.dataset.pointer;
@@ -293,7 +298,26 @@ export function mountAudioPlayer(holder, player, options = {}) {
       case 'PageUp': target=value+(max-min)/10; break;
       default: return;
     }
-    event.preventDefault(); run(()=>player.seek(Math.max(min,Math.min(max,target))));
+    event.preventDefault();
+    // Key autorepeat shares the preview transaction and commits on release.
+    if(gesture && gesture.pointerId!==null)return;
+    if(!gesture && event.repeat)return; // A canceled held key must not restart.
+    try {
+      if(!gesture) {
+        const session=player.beginScrub();
+        if(!session.active)return;
+        gesture={pointerId:null,session,keys:new Set()};
+        seekArea.dataset.dragging='true';
+      }
+      if(gesture.pointerId===null) {
+        gesture.keys.add(event.key);
+        gesture.session.preview(Math.max(min,Math.min(max,target)));
+      }
+    } catch(error){finishGesture(false);onError(error);}
+  },eventOptions);
+  seek.addEventListener('keyup',event=>{
+    if(gesture?.pointerId!==null || !gesture.keys.delete(event.key))return;
+    event.preventDefault();if(gesture.keys.size===0)finishGesture(true);
   },eventOptions);
   volume.addEventListener('input',()=>run(()=>player.setVolume(volume.valueAsNumber)),eventOptions);
   mute.addEventListener('click',()=>run(()=>player.setMuted(!player.state.muted)),eventOptions);

@@ -61,11 +61,11 @@ const waveform = createWaveformPeaks(channels, 96);
 const playlist = new Playlist([{ id: 'voice', src: '/voice.wav', waveform }]);
 ```
 
-The helper scans equally sized, nonempty Float32Array channels and clips amplitudes above 1. It produces at most the requested number of bins (default 96) and does not retain PCM. It does not fetch or decode audio, so the host can use precomputed peaks or decode its own files. The view falls back to a native seek bar when peaks are absent or a finite, fully seekable duration is not available. No fake waveform is drawn. Keyboard and pointer seeking use the same accessible native range input in both modes. Arrow keys move by five seconds, Home/End reach the available range boundaries, and Page Up/Down move by ten percent.
+The helper scans equally sized, nonempty Float32Array channels and clips amplitudes above 1. It produces at most the requested number of bins (default 96) and does not retain PCM. It does not fetch or decode audio, so the host can use precomputed peaks or decode its own files. The view falls back to a native seek bar when peaks are absent or a finite, fully seekable duration is not available. No fake waveform is drawn. Both timelines use the same accessible native range input. The painted progress rail and pointer mapping share one measured geometry, including custom thumb dimensions. Arrow keys preview by five seconds, Home/End reach the available range boundaries, and Page Up/Down move by ten percent. Held seek keys commit once on release; focus loss and Escape cancel.
 
 ### Transactional seeking
 
-Both timelines pause the underlying media at pointer-down, update a shared preview during dragging, perform one seek on pointer-up, and resume only if the previous play intent is still current. Escape, pointer cancellation and view disposal discard the preview. An explicit transport command supersedes stale gestures. The actual media position remains available as `state.currentTime`; the preview is `state.scrubTime` (null when inactive).
+Both timelines pause the underlying media at pointer-down, update a shared preview during dragging, perform one seek on pointer-up, and resume only if the previous play intent is still current. Escape, focus loss, pointer cancellation and view disposal discard the preview. An explicit transport command supersedes stale gestures. The actual media position remains available as `state.currentTime`; the preview is `state.scrubTime` (null when inactive).
 
 Headless consumers may use the same contract:
 

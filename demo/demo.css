@@ -1,7 +1,7 @@
 :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
 :root:has(#demo[data-theme="light"]) { color-scheme: light; }
 :root:has(#demo[data-theme="dark"]) { color-scheme: dark; }
-body { margin: 0; }
+body { margin: 0; background: Canvas; color: CanvasText; }
 main { width: min(680px, calc(100% - 32px)); margin: 40px auto; }
 h1 { margin: 0 0 8px; font-size: 1.8rem; line-height: 1.2; }
 h2 { font-size: .95rem; font-weight: 650; margin: 24px 0 10px; }

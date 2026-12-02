@@ -63,6 +63,14 @@ with sync_playwright() as playwright:
     for scheme in ['dark', 'light']:
         page.locator('#theme').select_option(scheme)
         assert page.evaluate('getComputedStyle(document.documentElement).colorScheme')==scheme
+        colors=page.evaluate("[getComputedStyle(document.body).backgroundColor,getComputedStyle(document.body).color]")
+        def luminance(rgb):
+            values=[int(n)/255 for n in re.findall(r'\d+',rgb)[:3]]
+            return sum(w*(v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4) for w,v in zip((.2126,.7152,.0722),values))
+        assert colors[0].startswith('rgb(') and colors[1].startswith('rgb('), colors
+        bg,fg=map(luminance,colors)
+        assert (max(bg,fg)+.05)/(min(bg,fg)+.05)>=4.5, (scheme,colors)
+        assert (bg>.5)==(scheme=='light'), (scheme,colors)
         for width in [320, 360, 480, 900, 1200]:
             page.set_viewport_size({'width':width,'height':1100})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (scheme,width)
@@ -87,6 +95,24 @@ with sync_playwright() as playwright:
     # the explicit CSS tokens are separately checked and screenshots inspected.
     assert rail.evaluate('(e)=>getComputedStyle(e).getPropertyValue("--_audio-rail-height").trim()') == '6px'
     assert rail.evaluate('(e)=>getComputedStyle(e).appearance')=='none'
+    # Clicking the center of the visual thumb must not jump the media position.
+    page.set_viewport_size({'width':480,'height':1100})
+    page.evaluate('player.seek(1.2);writes.length=0')
+    box=rail.bounding_box()
+    rail.click(position={'x':7+(box['width']-14)*.1,'y':box['height']/2})
+    assert abs(page.evaluate('player.state.currentTime')-1.2)<.06
+    assert page.evaluate('writes.length===1 && player.state.status==="paused"')
+    # Theme-supplied dimensions must also preserve the pointer/rail geometry.
+    page.evaluate("document.querySelector('#standard').style.setProperty('--audio-progress-thumb-size','24px');document.querySelector('#standard').style.setProperty('--audio-progress-height','8px');player.seek(10.8);writes.length=0")
+    painted=standard.locator('.audio-player__progress-rail');painted_box=painted.bounding_box();box=rail.bounding_box()
+    assert abs(painted_box['width']-(box['width']-24))<.75
+    assert painted_box['height']==8
+    assert abs(center(painted_box)-center(standard.locator('.audio-player__button--primary').bounding_box()))<.75
+    rail.click(position={'x':painted_box['x']-box['x']+painted_box['width']*.9,'y':box['height']/2})
+    assert abs(page.evaluate('player.state.currentTime')-10.8)<.06
+    assert page.evaluate('writes.length===1 && player.state.status==="paused"')
+    page.evaluate("document.querySelector('#standard').style.removeProperty('--audio-progress-thumb-size');document.querySelector('#standard').style.removeProperty('--audio-progress-height')")
+    page.set_viewport_size({'width':900,'height':1100})
     # For both timeline modes, perform a real mouse drag while native media plays.
     for view in (compact,standard):
         page.evaluate('player.seek(1)')
@@ -130,6 +156,29 @@ with sync_playwright() as playwright:
     seek=compact.get_by_role('slider',name='Seek');seek.focus();page.keyboard.press('Home')
     assert compact.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e,"::after").content') != 'none'
     assert compact.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e).outlineStyle')=='none'
+    # Holding a seek key must not stream native seek writes while audio plays.
+    page.evaluate('player.seek(1)')
+    compact.get_by_role('button',name='Play',exact=True).click()
+    page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
+    seek.focus();page.evaluate('writes.length=0;window.beforePlays=plays')
+    for _ in range(10):page.keyboard.down('ArrowRight')
+    assert page.evaluate('writes.length===0 && nativeMedia.paused && player.state.scrubTime===12')
+    page.keyboard.up('ArrowRight')
+    assert page.evaluate('writes.length===1 && player.state.scrubTime===null && nativeMedia.paused && plays===beforePlays')
+    # Escape cancels a held seek key; its later release must not commit.
+    page.evaluate('player.seek(1)');compact.get_by_role('button',name='Play',exact=True).click()
+    page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
+    seek.focus();page.evaluate('writes.length=0;window.beforePlays=plays')
+    page.keyboard.down('ArrowRight');page.keyboard.press('Escape');page.keyboard.up('ArrowRight')
+    page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
+    assert page.evaluate('writes.length===0 && plays===beforePlays+1 && player.state.scrubTime===null')
+    compact.get_by_role('button',name='Pause',exact=True).click()
+    # Focus loss cancels a held seek key; stale keyup cannot seek or play.
+    seek.focus();page.evaluate('writes.length=0;window.beforePlays=plays')
+    page.keyboard.down('ArrowLeft')
+    assert page.evaluate('player.state.scrubTime!==null && writes.length===0')
+    standard.get_by_role('button',name='Play',exact=True).focus();page.keyboard.up('ArrowLeft')
+    assert page.evaluate('player.state.scrubTime===null && writes.length===0 && plays===beforePlays')
     # Current row toggles playback rather than restarting the same source.
     current=expanded.locator('[aria-current=true]')
     current.click();page.wait_for_function("player.state.status==='playing'")
