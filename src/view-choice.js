@@ -38,6 +38,15 @@ export function createChoice(doc,label,onSelect) {
   let search='',searchedAt=0;
   let placedHeight=0;
 
+  function panelZoom() {
+    const zoom=panel.currentCSSZoom;
+    if(Number.isFinite(zoom)&&zoom>0)return zoom;
+    // Older engines may support CSS zoom without exposing currentCSSZoom.
+    // The shipped panel uses border-box sizing and no CSS transform.
+    const width=win?parseFloat(win.getComputedStyle(panel).width):0;
+    const ratio=width>0?panel.getBoundingClientRect().width/width:1;
+    return Number.isFinite(ratio)&&ratio>0?ratio:1;
+  }
   function place() {
     if(!opened||!win)return;
     if(!trigger.isConnected){close();return;}
@@ -54,25 +63,27 @@ export function createChoice(doc,label,onSelect) {
     // option after a shrink, without undoing deliberate manual scrolling.
     const previousHeight=Math.max(placedHeight,panel.clientHeight);
     const activeNode=nodes[active];
-    const panelTop=panel.getBoundingClientRect().top+panel.clientTop;
-    const activeRect=activeNode?.getBoundingClientRect();
-    const keepActiveVisible=activeRect!==undefined&&previousHeight>0&&activeRect.top>=panelTop-1&&activeRect.bottom<=panelTop+previousHeight+1;
+    const keepActiveVisible=activeNode!==undefined&&previousHeight>0&&
+      activeNode.offsetTop>=panel.scrollTop-1&&activeNode.offsetTop+activeNode.offsetHeight<=panel.scrollTop+previousHeight+1;
     if(topLayer) {
       const margin=6,gap=4;
-      panel.style.setProperty('--_audio-select-available-width',Math.max(0,right-left-margin*2)+'px');
-      panel.style.setProperty('--_audio-select-trigger-width',rect.width+'px');
+      // Fixed top-layer coordinates and CSS lengths are in the panel's
+      // unzoomed space, while anchor/viewport rectangles are visual pixels.
+      const zoom=panelZoom();
+      panel.style.setProperty('--_audio-select-available-width',Math.max(0,right-left-margin*2)/zoom+'px');
+      panel.style.setProperty('--_audio-select-trigger-width',rect.width/zoom+'px');
       // Measuring against the larger available side is sufficient to choose
       // placement. Do not temporarily expand to the full viewport: that
       // forces layout and can clamp the user's scroll position on every move.
       const below=Math.max(0,bottom-margin-rect.bottom-gap),above=Math.max(0,rect.top-gap-top-margin);
-      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)+'px');
+      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)/zoom+'px');
       const panelRect=panel.getBoundingClientRect();
       const {width,height}=panelRect;
       const upward=height>below&&above>below;
       const rtl=win.getComputedStyle(trigger).direction==='rtl';
       const x=rtl?rect.left:rect.right-width;
-      panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))+'px';
-      panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)+'px';
+      panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))/zoom+'px';
+      panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)/zoom+'px';
     }
     placedHeight=panel.clientHeight;
     if(keepActiveVisible&&activeNode)reveal(activeNode);
@@ -90,10 +101,13 @@ export function createChoice(doc,label,onSelect) {
   }
   /** @param {HTMLElement} node */
   function reveal(node) {
-    const nr=node.getBoundingClientRect(),top=panel.getBoundingClientRect().top+panel.clientTop;
-    const height=panel.clientHeight;
-    if(nr.top<top||nr.height>height)panel.scrollTop+=nr.top-top;
-    else if(nr.bottom>top+height)panel.scrollTop+=nr.bottom-top-height;
+    // Options are direct children of the positioned panel. Use its local
+    // layout coordinates rather than visual rectangles, which include CSS
+    // zoom and ancestor transforms but are incompatible with scrollTop.
+    const top=node.offsetTop,bottom=top+node.offsetHeight;
+    const scrollTop=panel.scrollTop,height=panel.clientHeight;
+    if(top<scrollTop||node.offsetHeight>height)panel.scrollTop=top;
+    else if(bottom>scrollTop+height)panel.scrollTop=bottom-height;
   }
   /** @param {number} index @param {boolean} [scroll] */
   function highlight(index,scroll=true) {

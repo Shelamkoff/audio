@@ -68,6 +68,8 @@ jobs:
         if: matrix.browser == 'chromium'
       - run: python test/browser/choice_scroll.py
         if: matrix.browser == 'chromium'
+      - run: python test/browser/choice_scale.py
+        if: matrix.browser == 'chromium'
       - run: python test/browser/choice_lifecycle.py
       - run: python test/browser/choice_visibility.py
       - run: python test/browser/waveform.py

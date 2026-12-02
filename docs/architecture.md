@@ -108,7 +108,7 @@ The Node.js 22 CI job enforces aggregate coverage of at least 95% lines, 90% bra
 
 ## DOM regression and mutation checks
 
-The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 24 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
+The DOM view reads focus from its owning tree, safely cancels a scrub whose owner or focus disappears during synchronous controller notifications, and avoids redundant DOM mutations and equal-value SVG reconstruction. The view and custom choice contracts have a separate Chromium mutation gate (`scripts/mutate-dom.py`, 28 curated changes); only test assertion failures count as kills. The headless coverage thresholds and core mutation gate remain independent. See [the UI checklist](ui-checklist.md) for the corresponding browser scenarios and limitations.
 
 ## Retained headless handles and collection
 
@@ -133,3 +133,7 @@ The package exports the headless runtime, the optional view and the stylesheet. 
 ## Selector scroll continuity
 
 Native top-layer positioning constrains the panel once to the larger available side and measures the resulting host-capped size. It opens downward if that size fits below, otherwise upward if the upper side is larger. Eliminating the temporary full-viewport height avoids unnecessary layout and scroll clamping during anchor movement. If a previously visible active option becomes clipped by a height constraint, placement reveals it within the actual client area without committing the choice. Deliberate manual scrolling away from the active option survives anchor movement; keyboard navigation explicitly reveals the active option. The inline fallback shares scrollport resize handling when ResizeObserver is available and releases the observer when closed; its CSS positioning still does not guarantee viewport-aware placement. See `test/browser/choice_scroll.py`.
+
+## Selector coordinates under CSS scaling
+
+The active option uses `offsetTop`, `offsetHeight`, `scrollTop` and `clientHeight` in the same local layout coordinate system, independent of ancestor scale and CSS zoom. The native top-layer panel converts viewport and anchor measurements using its effective CSS zoom (`currentCSSZoom`, or a measured border-box width ratio if unavailable). Top-layer placement still applies one final height cap. The inline fallback keeps CSS positioning. See `test/browser/choice_scale.py` for geometry, focus and manual-scroll acceptance under scaled containers.

@@ -18,6 +18,7 @@ VISIBILITY = 'choice_visibility.py'
 INTEGRATION = 'integration_contract.py'
 STYLE = 'choice_style.py'
 SCROLL = 'choice_scroll.py'
+SCALE = 'choice_scale.py'
 MUTANTS = (
     (VIEW, 'view.js', 'read document focus instead of shadow focus',
      'const focused=treeFocus(), documentFocus=doc.activeElement;',
@@ -62,9 +63,17 @@ MUTANTS = (
      'observer?.disconnect();observer=null;', 'observer=null;'),
     (SCROLL, 'view-choice.js', 'override deliberate manual scroll during placement',
      'if(keepActiveVisible&&activeNode)reveal(activeNode);', 'if(activeNode)reveal(activeNode);'),
+    (SCALE, 'view-choice.js', 'use visual rectangles for keyboard scroll',
+     "    const top=node.offsetTop,bottom=top+node.offsetHeight;\n    const scrollTop=panel.scrollTop,height=panel.clientHeight;\n    if(top<scrollTop||node.offsetHeight>height)panel.scrollTop=top;\n    else if(bottom>scrollTop+height)panel.scrollTop=bottom-height;", "    const nr=node.getBoundingClientRect(),top=panel.getBoundingClientRect().top+panel.clientTop;\n    const height=panel.clientHeight;\n    if(nr.top<top||nr.height>height)panel.scrollTop+=nr.top-top;\n    else if(nr.bottom>top+height)panel.scrollTop+=nr.bottom-top-height;"),
+    (SCALE, 'view-choice.js', 'use visual rectangles for active option visibility',
+     "    const keepActiveVisible=activeNode!==undefined&&previousHeight>0&&\n      activeNode.offsetTop>=panel.scrollTop-1&&activeNode.offsetTop+activeNode.offsetHeight<=panel.scrollTop+previousHeight+1;", "    const panelTop=panel.getBoundingClientRect().top+panel.clientTop;\n    const activeRect=activeNode?.getBoundingClientRect();\n    const keepActiveVisible=activeRect!==undefined&&previousHeight>0&&activeRect.top>=panelTop-1&&activeRect.bottom<=panelTop+previousHeight+1;"),
+    (SCALE, 'view-choice.js', 'ignore CSS zoom in top-layer placement',
+     'const zoom=panelZoom();', 'const zoom=1;'),
+    (SCALE, 'view-choice.js', 'ignore measured zoom when native property is absent',
+     'return Number.isFinite(ratio)&&ratio>0?ratio:1;', 'return 1;'),
     (SCROLL, 'view-choice.js', 'restore temporary full viewport cap',
-     "      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)+'px');",
-     "      panel.style.setProperty('--_audio-select-available-height',Math.max(0,bottom-top-margin*2)+'px');\n      panel.getBoundingClientRect();\n      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)+'px');"),
+     "      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)/zoom+'px');",
+     "      panel.style.setProperty('--_audio-select-available-height',Math.max(0,bottom-top-margin*2)/zoom+'px');\n      panel.getBoundingClientRect();\n      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)/zoom+'px');"),
     (SCROLL, 'view-choice.js', 'ignore host height cap when selecting side',
      'const upward=height>below&&above>below;', 'const upward=above>below;'),
     (SCROLL, 'view-choice.js', 'leave active option clipped after resize',
@@ -99,9 +108,9 @@ def main():
         shutil.copytree(ROOT / 'src', workspace / 'src')
         target = workspace / 'test' / 'browser'
         target.mkdir(parents=True)
-        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL):
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE):
             shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
-        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL):
+        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE):
             result = run(workspace, scenario)
             if result is None or result.returncode or 'SKIP:' in result.stdout:
                 print('Baseline must pass without skips: ' + scenario, file=sys.stderr)
