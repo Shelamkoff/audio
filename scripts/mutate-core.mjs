@@ -46,7 +46,11 @@ const mutants=[
   ['waveform-loader.js','reject the inclusive sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>=maxSamples'],
   ['waveform-loader.js','abort completed provider jobs','if(!old.settled)controller?.abort();','controller?.abort();'],
   ['waveform-loader.js','publish stale provider result after normalization','const peaks=normalizeWaveform(waveform);\n        if (!isCurrent(current)) return;','const peaks=normalizeWaveform(waveform);'],
-  ['waveform-loader.js','trust overridable Blob size','size=sizeGetter.call(source);','size=source.size;']
+  ['waveform-loader.js','trust overridable Blob size','size=sizeGetter.call(source);','size=source.size;'],
+  ['waveform-loader.js','retain pending analysis across a resolved source change','job?.track.id===track.id && job.source===source','job?.track.id===track.id'],
+  ['waveform-loader.js','pass the relative track string instead of the resolved URL','load(track,controller.signal,source)','load(track,controller.signal,track.src)'],
+  ['player.js','rebase the player when publishing waveform metadata','this.#playlist=playlist;this.#emit();','this.setPlaylist(playlist);'],
+  ['player.js','retain generated waveform from a different source','if(origin!==undefined&&origin!==urls.get(track.id)?.url)','if(false)']
 ];
 
 const workspace=mkdtempSync(join(tmpdir(),'audio-mutation-'));

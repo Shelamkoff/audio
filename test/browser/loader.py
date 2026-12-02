@@ -64,7 +64,10 @@ with sync_playwright() as playwright:
         var streamed=await rejected(loadAudioWaveform('/stream',{maxBytes:100}));
       } finally {window.fetch=original;}
       const player=createAudioPlayer({playlist:new Playlist([{id:'a',src}])});
-      const stop=bindAudioWaveforms(player,{load:(track,signal)=>loadAudioWaveform(track.src,{bins:2,signal})});
+      const stop=bindAudioWaveforms(player,{load:(track,signal,source)=>{
+        if(track.src!==src||source!==src||player.state.currentSource!==source)throw Error('Incorrect resolved source contract');
+        return loadAudioWaveform(source,{bins:2,signal});
+      }});
       window.player=player;window.stop=stop;window.src=src;
       return {local,remote,crossBlob,crossFile,crossLimit,partial,limit,duration,samples,corrupt,abort,streamed,canceled};
     }''', {'files':files, 'wav':base64.b64encode(encoded).decode()})

@@ -1,5 +1,6 @@
 import { createWaveformPeaks, normalizeWaveform } from './waveform.js';
 import { resolveMediaUrl } from './playlist.js';
+import { publishWaveform } from './player.js';
 
 /** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal}} WaveformLoadOptions */
 /** @param {unknown} value @param {string} name */
@@ -106,9 +107,9 @@ export async function loadAudioWaveform(source, options = {}) {
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./playlist.js').Track} Track */
-/** @typedef {{load:(track:Track,signal:AbortSignal)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
+/** @typedef {{load:(track:Track,signal:AbortSignal,source:string)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
 /** @typedef {{start:()=>readonly number[]|null|Promise<readonly number[]|null>,publish:(waveform:readonly number[]|null)=>void,report:(error:unknown)=>void}} JobCallbacks */
-/** @typedef {{track:Track,controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} Job */
+/** @typedef {{track:Track,source:string,controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} Job */
 /** @typedef {{dispose:(()=>void)|null}} BindingLifetime */
 
 /** @param {BindingLifetime} lifetime @returns {()=>void} */
@@ -152,29 +153,28 @@ export function bindAudioWaveforms(player, options) {
   };
   /** @param {Job} candidate */
   function isCurrent(candidate) {
-    const track=player.state.currentTrack;
-    return !disposed && job===candidate && candidate.controller!==null && !candidate.controller.signal.aborted && player.state.status!=='destroyed' && track!==null && track.id===candidate.track.id && track.src===candidate.track.src && track.waveform===undefined;
+    const {currentTrack:track,currentSource:source,status}=player.state;
+    return !disposed && job===candidate && candidate.controller!==null && !candidate.controller.signal.aborted && status!=='destroyed' && track!==null && track.id===candidate.track.id && source===candidate.source && track.waveform===undefined;
   }
   function observe() {
     if (disposed) return;
-    const {status,currentTrack:track}=player.state;
+    const {status,currentTrack:track,currentSource:source}=player.state;
     if (status==='destroyed') { dispose(); return; }
-    if (!track || track.waveform!==undefined) { cancel(); return; }
-    if (job?.track.id===track.id && job.track.src===track.src) return;
+    if (!track || source===null || track.waveform!==undefined) { cancel(); return; }
+    if (job?.track.id===track.id && job.source===source) return;
     cancel();
     if(disposed)return;
     const controller=new AbortController();
-    /** @type {Job} */ const current={track,controller,settled:false,callbacks:null};job=current;
+    /** @type {Job} */ const current={track,source,controller,settled:false,callbacks:null};job=current;
     current.callbacks={
-      start(){return isCurrent(current)?load(track,controller.signal):null;},
+      start(){return isCurrent(current)?load(track,controller.signal,source):null;},
       publish(waveform){
         if (!isCurrent(current) || waveform===null) return;
         // Validation can invoke provider-defined accessors. Copy the peaks
         // before reading authoritative player state, then recheck the job.
         const peaks=normalizeWaveform(waveform);
         if (!isCurrent(current)) return;
-        const state=player.state;
-        if (state.currentTrack) player.setPlaylist(state.playlist.withUpdatedTrack({...state.currentTrack,waveform:peaks}));
+        player[publishWaveform](track.id,source,peaks);
       },
       report(error){if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }}
     };

@@ -84,7 +84,7 @@ Stale sessions are inactive and have no further effect. Seeking to the exact end
 import { bindAudioWaveforms, loadAudioWaveform } from '@shelamkoff/audio';
 
 const unbind = bindAudioWaveforms(player, {
-  load: (track, signal) => loadAudioWaveform(track.src, { signal, bins: 96 }),
+  load: (track, signal, source) => loadAudioWaveform(source, { signal, bins: 96 }),
   onError: (error, track) => console.warn('Waveform unavailable', track.id, error)
 });
 // One binding per player, shared by every mounted view.
@@ -93,7 +93,7 @@ unbind(); // Also disposed automatically when player.destroy() is called.
 
 `loadAudioWaveform(source, options)` accepts a Blob (including a File) or HTTP(S)/Blob URL. It downloads the entire file if given a URL, requires CORS permission for cross-origin URLs, uses same-origin credentials, and decodes via an OfflineAudioContext at 16 kHz. Defaults: 16 MiB encoded data, 600 seconds duration, 20 million decoded samples across channels, 96 bins. Override `maxBytes`, `maxDuration`, `maxSamples` and `bins` as appropriate. The duration/sample limits are checked **after** native decoding, not a hard memory cap for untrusted compressed files. Prefer server-generated peaks for large or untrusted media. Aborting cancels fetch and rejects the result, but cannot interrupt a native decode already in progress.
 
-The optional binding starts work only for the selected track without peaks. It aborts stale jobs, ignores late results, preserves newer track metadata and playback position, and does not retry failures while the same source remains selected. A provider can return null to skip analysis. Existing peaks always take precedence. Errors never stop playback, and the seek bar remains usable. A custom provider may use its own authorized fetch or precomputed peaks. Relative URLs are resolved against the document base when analysis starts; keep the base stable or provide a provider with explicit source URLs.
+The optional binding starts work only for the selected track without peaks. It aborts stale jobs, ignores late results, preserves newer track metadata and playback position, and does not retry failures while the same source remains selected. A provider can return null to skip analysis. Existing peaks always take precedence. Errors never stop playback, and the seek bar remains usable. A custom provider may use its own authorized fetch or precomputed peaks. `state.currentSource` is the requested absolute media URL selected by the controller (or null); it is not the final URL after redirects. A provider receives that URL as its third argument, while the track retains its original `src`. Use the third argument for URL analysis. Existing two-argument providers remain valid. Publication does not re-resolve media URLs or restart playback. Explicit playlist replacement revalidates the resolution base, cancels analysis of a superseded resource, and discards automatically generated peaks reused for a different URL. Fresh host-provided waveform arrays remain authoritative. If the bytes behind an unchanged URL change, the host must invalidate any cached waveform.
 
 The demo opts into analysis for local files. The core does not automatically download complete audio files.
 
@@ -166,7 +166,7 @@ node --expose-gc scripts/check-core-lifetime.mjs
 
 Coverage thresholds for the aggregate headless modules are 95% lines, 90% branches and 90% functions. The report lists each module separately; DOM view and selector code are covered by browser scenarios, not by this headless measurement.
 
-The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 39 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC lifetime check verifies that retained inactive handles and pending canceled providers do not retain destroyed controllers/media. It is a Node-specific reachability stress check.
+The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 43 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC lifetime check verifies that retained inactive handles and pending canceled providers do not retain destroyed controllers/media. It is a Node-specific reachability stress check.
 
 Browser integration checks (optional Python Playwright dependency; use the CI-pinned version):
 

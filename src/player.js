@@ -1,4 +1,4 @@
-import { Playlist, resolveMediaUrl } from './playlist.js';
+import { Playlist, createTrack, resolveMediaUrl } from './playlist.js';
 import { PlaybackOrder } from './playback-order.js';
 
 /** @typedef {import('./playlist.js').Track} Track */
@@ -7,7 +7,7 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{start:number,end:number}>} TimeRange */
 /** @typedef {Readonly<{code:'aborted'|'network'|'decode'|'unsupported'|'not-allowed'|'unknown',message:string,recoverable:boolean}>} PlaybackFailure */
 /** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
-/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
+/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(state:PlayerState)=>void} Listener */
 /** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void}} Attempt */
 /** @typedef {{time:number,resume:boolean,actions:{preview:(seconds:number)=>void,finish:(commit:boolean)=>Promise<void>}|null}} Scrub */
@@ -20,6 +20,10 @@ const emptyRanges = Object.freeze([]);
 /** @param {string} name @param {string} message */
 const failure = (name, message) => new DOMException(message, name);
 const aborted = () => failure('AbortError', 'Playback request was superseded');
+// Internal publication capability; not exported from the package entry point.
+export const publishWaveform = Symbol('publish waveform');
+/** @type {WeakMap<readonly number[],string>} */
+const generatedWaveforms = new WeakMap();
 /** @param {unknown} value @param {number} min @param {number} max @param {string} name @returns {asserts value is number} */
 function numberIn(value, min, max, name) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw new TypeError('Invalid ' + name);
@@ -45,6 +49,25 @@ function sources(playlist, base, previous) {
     urls.set(track.id,{src:track.src,url,artwork:track.artwork});
   }
   return urls;
+}
+/**
+ * Automatically generated peaks belong to the requested resolved URL. An
+ * explicit new waveform remains authoritative, while a reused generated
+ * array must not follow its track to a different resource.
+ * @param {Playlist} playlist @param {Map<string,TrackSource>} urls
+ */
+function stripStaleWaveforms(playlist,urls) {
+  /** @type {Track[]|null} */ let copy=null;
+  const tracks=playlist.tracks;
+  for(let i=0;i<tracks.length;i++) {
+    const track=tracks[i];
+    if(!track?.waveform)continue;
+    const origin=generatedWaveforms.get(track.waveform);
+    if(origin!==undefined&&origin!==urls.get(track.id)?.url) {
+      copy??=[...tracks];copy[i]=createTrack({...track,waveform:undefined});
+    }
+  }
+  return copy===null?playlist:new Playlist(copy);
 }
 /** @param {TimeRanges} native @param {readonly TimeRange[]} previous */
 function readRanges(native, previous) {
@@ -135,7 +158,8 @@ export class AudioPlayer {
     if (onListenerError !== undefined && typeof onListenerError !== 'function') throw new TypeError('Invalid listener error handler');
     this.#resolvedBase = base();
     this.#urls = sources(playlist,this.#resolvedBase);
-    this.#media = media; this.#base = base; this.#playlist = playlist; this.#repeat = repeat; this.#onListenerError = onListenerError;
+    const prepared=stripStaleWaveforms(playlist,this.#urls);
+    this.#media = media; this.#base = base; this.#playlist = prepared; this.#repeat = repeat; this.#onListenerError = onListenerError;
     this.#order = new PlaybackOrder(playlist.tracks.map(t => t.id));
     this.#selected = playlist.at(0)?.id ?? null;
     this.#order.setShuffle(shuffle, this.#selected);
@@ -169,7 +193,7 @@ export class AudioPlayer {
     const duration = active ? media.duration : NaN;
     /** @type {PlayerState} */
     const next = Object.freeze({
-      playlist:this.#playlist,currentTrack:track,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
+      playlist:this.#playlist,currentTrack:track,currentSource:track?this.#urls.get(track.id)?.url??null:null,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
       currentTime:active && Number.isFinite(media.currentTime) ? Math.max(0,media.currentTime) : 0,
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
@@ -231,6 +255,7 @@ export class AudioPlayer {
     const base=this.#base(), sameBase=base===this.#resolvedBase;
     if(playlist===this.#playlist && sameBase){this.#emit();return;}
     const urls=sources(playlist,base,sameBase?this.#urls:undefined);
+    playlist=stripStaleWaveforms(playlist,urls);
     const id = this.#selected;
     const retained = id !== null && urls.has(id) && urls.get(id)?.url === this.#urls.get(id)?.url;
     const selected = retained ? id : playlist.at(0)?.id ?? null;
@@ -238,6 +263,22 @@ export class AudioPlayer {
     this.#playlist = playlist; this.#urls = urls;this.#resolvedBase=base;
     if (!retained && (id !== null || selected !== null)) this.#load(selected);
     this.#emit();
+  }
+  /**
+   * Publish derived metadata without changing the validated source set or
+   * re-reading the document base. The owner may have changed it independently.
+   * @param {string} id @param {string} source @param {readonly number[]} peaks
+   */
+  [publishWaveform](id,source,peaks) {
+    const track=this.#selected===id?this.#playlist.get(id):null;
+    if(!this.#media||!track||track.waveform!==undefined||this.#urls.get(id)?.url!==source)return;
+    // Give this generated result its own canonical array, even if a provider
+    // returned peaks already owned by another track.
+    const playlist=this.#playlist.withUpdatedTrack({...track,waveform:[...peaks]});
+    const waveform=playlist.get(id)?.waveform;
+    if(!waveform)return;
+    generatedWaveforms.set(waveform,source);
+    this.#playlist=playlist;this.#emit();
   }
   /** @param {string} id */
   #select(id) {

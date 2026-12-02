@@ -229,10 +229,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
       // A transport command may select one new source itself. Any further
       // synchronous transition belongs to the host, not the failed command.
       if(!disposed&&pendingAction===report&&sourceRevision-before<=(mayNavigate?1:0)) {
-        const revision=sourceRevision,target=player.state.currentTrack;
+        const revision=sourceRevision,target=player.state.currentTrack,source=player.state.currentSource;
         report.onError=error=>{
           const current=player.state.currentTrack;
-          if(pendingAction===report&&sourceRevision===revision&&current?.id===target?.id&&current?.src===target?.src)onError(error);
+          if(pendingAction===report&&sourceRevision===revision&&current?.id===target?.id&&player.state.currentSource===source)onError(error);
         };
       }
       observeAction(result,report);
@@ -333,7 +333,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if (disposed) return;
     if(gesture && !gesture.session.active)detachGesture();
     const track=state.currentTrack, destroyed=state.status==='destroyed', available=track!==null && !destroyed;
-    if(previousState&&(previousState.currentTrack?.id!==track?.id||previousState.currentTrack?.src!==track?.src)) {
+    if(previousState&&(previousState.currentTrack?.id!==track?.id||previousState.currentSource!==state.currentSource)) {
       sourceRevision++;localError='';
       if(pendingAction?.onError)clearAction();
     }

@@ -54,7 +54,10 @@ const off=player.subscribe((state:PlayerState)=>{
 });
 // @ts-expect-error invalid layout must fail
 mountAudioPlayer(document.createElement('div'),player,{layout:'invalid'});
-const unbind=bindAudioWaveforms(player,{load:()=>null});
+const unbind=bindAudioWaveforms(player,{load:(_track,_signal,source)=>{const url:string=source;return url?null:null;}});
+const currentSource:string|null=player.state.currentSource;
+// @ts-expect-error resolved source is readonly
+player.state.currentSource=currentSource;
 const scrub: ScrubSession=player.beginScrub();
 await scrub.cancel();off();unbind();view.destroy();player.destroy();
 `);

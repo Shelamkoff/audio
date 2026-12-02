@@ -24,7 +24,7 @@ let urls=tracks.map(track=>track.src);
 let generation=0;
 const player=createAudioPlayer({playlist:new Playlist(tracks)});
 const unbindWaveforms=bindAudioWaveforms(player,{
-  load:(track,signal)=>loadAudioWaveform(track.src,{signal})
+  load:(_track,signal,source)=>loadAudioWaveform(source,{signal})
 });
 const views=[
   mountAudioPlayer(document.querySelector('#compact'),player,{layout:'compact'}),

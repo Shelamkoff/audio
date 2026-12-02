@@ -1,5 +1,7 @@
 /** Maximum supported number of uniformly spaced peak bins. */
 const maxBins = 512;
+/** @type {WeakSet<readonly number[]>} */
+const canonicalPeaks = new WeakSet();
 const typedArrayPrototype = Object.getPrototypeOf(Float32Array.prototype);
 const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype,Symbol.toStringTag)?.get;
 const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype,'length')?.get;
@@ -11,6 +13,7 @@ const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype,'le
  */
 export function normalizeWaveform(values) {
   if (!Array.isArray(values)) throw new TypeError('Expected 1–512 waveform peaks');
+  if (canonicalPeaks.has(values)) return values;
   const length = values.length;
   if (!Number.isSafeInteger(length) || length < 1 || length > maxBins) throw new TypeError('Expected 1–512 waveform peaks');
   /** @type {number[]} */
@@ -22,7 +25,7 @@ export function normalizeWaveform(values) {
     peaks.push(value);
   }
   if (values.length !== length) throw new TypeError('Waveform length changed during normalization');
-  return Object.freeze(peaks);
+  const result=Object.freeze(peaks);canonicalPeaks.add(result);return result;
 }
 
 /**
