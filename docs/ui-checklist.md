@@ -57,3 +57,7 @@ Run `python scripts/mutate-dom.py` with Chromium and the browser test dependenci
 ## Destroyed views and stress fixtures
 
 A public view handle retains only a detachable lifetime cell after `destroy()`, not the original mounting scope. The Chromium-only `test/browser/resource_lifetime.py` uses CDP garbage collection and WeakRef reachability to check 60 controller/view cycles with 45 retained destroyed handles, including open selectors and active keyboard scrub. It checks release of positioning callbacks and observers, as well as native media and detached root reachability. It also checks a 10,000-row playlist for stable row identity on metadata edits and correct ordering after a move. Its timing samples use minimal fixture styles, not a production layout or device benchmark; the renderer still creates all playlist rows. This is not a universal proof of zero leaks.
+
+## Keyed playlist reconciliation
+
+Structural edits preserve a longest increasing subsequence of surviving row indices and move only the remaining rows. Existing row identity and focus restoration are preserved; an empty or initially mounted list uses a batched insertion/removal. In the 10,000-row Chromium fixture, moving a single row in either direction produces two child-list mutation records (remove and insert), and appending or removing one row produces one. Forty deterministic permutations are checked against an independent quadratic longest-subsequence oracle. The full renderer still has O(n) rows and O(n log n) reconciliation in the general permutation case; it is not virtualized.

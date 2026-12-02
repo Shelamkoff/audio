@@ -40,6 +40,31 @@ function normalizeOptions(options) {
   return {layout,timeline,theme,showArtwork,text};
 }
 
+/**
+ * Find the longest subsequence of existing rows already in target order.
+ * Keeping these nodes attached minimizes DOM moves for a keyed permutation.
+ * @param {HTMLOListElement} list @param {readonly HTMLLIElement[]} ordered
+ * @returns {Set<number>}
+ */
+function stableRowIndices(list,ordered) {
+  const positions=new Map(Array.from(list.children,(node,i)=>[node,i]));
+  /** @type {number[]} */ const tails=[];
+  /** @type {number[]} */ const tailIndices=[];
+  const predecessors=new Int32Array(ordered.length).fill(-1);
+  for(let i=0;i<ordered.length;i++) {
+    const item=ordered[i],position=item===undefined?undefined:positions.get(item);
+    if(position===undefined)continue;
+    let lo=0,hi=tails.length;
+    while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if((tails[mid]??Infinity)<position)lo=mid+1;else hi=mid;}
+    predecessors[i]=tailIndices[lo-1]??-1;
+    tails[lo]=position;tailIndices[lo]=i;
+  }
+  const stable=new Set();
+  let index=tailIndices[tailIndices.length-1]??-1;
+  while(index>=0){stable.add(index);index=predecessors[index]??-1;}
+  return stable;
+}
+
 /** @typedef {{target:HTMLElement|null,dispose:(()=>void)|null}} ViewLifetime */
 /** @param {ViewLifetime} lifetime @returns {AudioPlayerView} */
 function viewHandle(lifetime) {
@@ -199,8 +224,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const structural=!oldTracks || oldTracks.length!==tracks.length || tracks.some((track,i)=>track.id!==oldTracks[i]?.id);
     const focused=treeFocus(), documentFocus=doc.activeElement;
     const focusedId=focused && list.contains(focused) && 'dataset' in focused ? /** @type {HTMLElement} */ (focused).dataset.trackId : undefined;
-    const fragment=structural?doc.createDocumentFragment():null;
-    const retained=new Set();
+    /** @type {HTMLLIElement[]|null} */ const ordered=structural?[]:null;
+    const retained=structural?new Set():null;
     for (const track of tracks) {
       let row=rows.get(track.id);
       if (!row) {
@@ -212,7 +237,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
         control.append(icon,label,time); item.append(control);
         row={item,button:control,icon,name,author,time,label:''}; rows.set(track.id,row);
       }
-      retained.add(track.id);
+      retained?.add(track.id);
       const name=track.title||text.untitled, artist=track.artist||'';
       if (row.name.textContent!==name) row.name.textContent=name;
       if (row.author.textContent!==artist) row.author.textContent=artist;
@@ -220,11 +245,29 @@ export function mountAudioPlayer(holder, player, options = {}) {
       row.label=artist?name+' — '+artist:name;
       const current=state.currentTrack?.id===track.id;
       syncRow(track.id,current,current&&(state.status==='playing'||state.playPending),state.duration);
-      if (fragment) { fragment.append(row.item); if(disposed)return; }
+      ordered?.push(row.item);
     }
-    if (fragment) {
-      for (const id of rows.keys()) if (!retained.has(id)) rows.delete(id);
-      list.replaceChildren(fragment);
+    if (ordered&&retained) {
+      if(ordered.length===0){rows.clear();list.replaceChildren();}
+      else {
+        for(const [id,row] of rows)if(!retained.has(id)){
+          rows.delete(id);row.item.remove();if(disposed)return;
+        }
+        if(list.childElementCount===0){
+          const fragment=doc.createDocumentFragment();for(const item of ordered)fragment.append(item);
+          list.append(fragment);
+        }else{
+          const stable=stableRowIndices(list,ordered);
+          /** @type {HTMLLIElement|null} */ let anchor=null;
+          for(let i=ordered.length-1;i>=0;i--){
+            const item=ordered[i];if(!item)continue;
+            if(!stable.has(i)&&(item.parentNode!==list||item.nextSibling!==anchor)){
+              list.insertBefore(item,anchor);if(disposed)return;
+            }
+            anchor=item;
+          }
+        }
+      }
       if (focusedId && !disposed && state.status!=='destroyed') {
         const currentFocus=treeFocus(), outerFocus=doc.activeElement;
         // Restore only focus lost through moving/removing a row. Do not steal

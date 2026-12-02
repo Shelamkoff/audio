@@ -102,9 +102,43 @@ with sync_playwright() as playwright:
         const stable=first===list.firstElementChild&&last===list.lastElementChild&&last.querySelector('.audio-player__track-title').textContent==='Renamed';
         const t2=performance.now();player.setPlaylist(player.state.playlist.withMovedTrack('9999',0));const moved=performance.now()-t2;
         const order=list.firstElementChild===last&&list.children.length===count&&list.children[1]===first;
-        const moveChanges=observer.takeRecords().length;observer.disconnect();
+        const moveChanges=observer.takeRecords().length;
+        player.setPlaylist(player.state.playlist.withMovedTrack('9999',9999));
+        const reverseChanges=observer.takeRecords().length;
+        const restored=list.firstElementChild===first&&list.lastElementChild===last;
+        player.setPlaylist(player.state.playlist.withInsertedTrack(count,{id:'new',src,title:'New'}));
+        const appendChanges=observer.takeRecords().length;
+        const appended=list.children.length===count+1&&list.children[count-1]===last;
+        player.setPlaylist(player.state.playlist.withoutTrack('new'));
+        const removeChanges=observer.takeRecords().length;observer.disconnect();
+        const removed=list.children.length===count&&list.lastElementChild===last;
         view.destroy();player.destroy();holder.remove();
-        return {count,mounted,edited,moved,changes,moveChanges,stable,order};
+        return {count,mounted,edited,moved,changes,moveChanges,reverseChanges,appendChanges,removeChanges,stable,order,restored,appended,removed};
+      };
+      // Compare arbitrary small permutations against an independent O(n²)
+      // longest-subsequence oracle. The minimum moved row count is n-LIS.
+      window.permutationTest=()=>{
+        const holder=create('div');document.querySelector('#host').append(holder);
+        let ids=Array.from({length:12},(_,i)=>String(i));
+        const track=id=>({id,src,title:'Track '+id});
+        const player=createAudioPlayer({playlist:new Playlist(ids.map(track)),preload:'none'});
+        const view=mountAudioPlayer(holder,player),list=holder.querySelector('.audio-player__list');
+        const nodes=new Map(ids.map((id,i)=>[id,list.children[i]]));
+        const observer=new MutationObserver(()=>{});observer.observe(list,{childList:true});
+        let seed=381729;
+        for(let trial=0;trial<40;trial++){
+          const next=[...ids];
+          for(let i=next.length-1;i>0;i--){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const j=seed%(i+1);[next[i],next[j]]=[next[j],next[i]];}
+          const values=next.map(id=>ids.indexOf(id)),dp=values.map(()=>1);
+          for(let i=0;i<values.length;i++)for(let j=0;j<i;j++)if(values[j]<values[i])dp[i]=Math.max(dp[i],dp[j]+1);
+          const maximumMoves=ids.length-Math.max(...dp);
+          player.setPlaylist(new Playlist(next.map(track)));
+          const changes=observer.takeRecords();
+          const moves=changes.reduce((sum,r)=>sum+r.addedNodes.length,0);
+          if(moves!==maximumMoves||next.some((id,i)=>list.children[i]!==nodes.get(id)))return {trial,moves,maximumMoves};
+          ids=next;
+        }
+        observer.disconnect();view.destroy();player.destroy();holder.remove();return null;
       };
     }''', {'files':files, 'wav':base64.b64encode(fixture.getvalue()).decode()})
     page.evaluate('cycle()')
@@ -120,8 +154,11 @@ with sync_playwright() as playwright:
     assert page.evaluate('kept.length===45 && frames.size===0 && observers.size===0')
     print('PASS: 60 controller/view cycles, 45 retained destroyed handles, no retained controllers, roots or media elements')
     load = page.evaluate('loadTest()')
-    assert load['stable'] and load['order'], load
-    assert load['changes'] <= 4, load
+    assert all(load[key] for key in ('stable','order','restored','appended','removed')), load
+    assert load['changes'] <= 4 and load['moveChanges'] == 2 and load['reverseChanges'] == 2, load
+    assert load['appendChanges'] == 1 and load['removeChanges'] == 1, load
+    assert page.evaluate('permutationTest()') is None
+    print('PASS: 40 keyed permutations match the independent minimum-move oracle')
     print('PASS: 10,000 rows, stable metadata update and reorder',load)
     page.evaluate('URL.revokeObjectURL(src)')
     assert not errors, errors

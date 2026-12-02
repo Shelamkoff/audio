@@ -113,3 +113,7 @@ The DOM view reads focus from its owning tree, safely cancels a scrub whose owne
 ## Retained headless handles and collection
 
 Subscription handles and scrub sessions hold a small detachable cell. Unsubscribe, controller destruction, and every scrub invalidation clear the callbacks that reference the controller, so a stale handle no longer keeps it or its media alive. Waveform binding disposers clear their lifetime callback, and canceled provider promise reactions hold only the detached job record even if the provider ignores abort and never settles. This cannot free resources independently retained by the application or its own provider. `node --expose-gc scripts/check-core-lifetime.mjs` verifies 220 destroyed controller/media pairs, with 200 retained handle sets and 100 still-pending externally rooted provider promises, under explicit Node GC. It is an engine-specific reachability check, not a universal heap bound.
+
+## Playlist DOM reconciliation
+
+The DOM view no longer detaches every playlist row during structural edits. It preserves keyed rows, removes missing items, finds the longest increasing subsequence of surviving DOM positions, and inserts or moves only the remaining rows in reverse target order. For pure permutations this minimizes the number of moved nodes. The existing focus and reentrant-destruction guards remain in place. Metadata changes remain linear scans; mounting still creates every row. The Chromium resource stress scenario asserts minimum moves against an independent oracle and checks 10,000-row insertion, removal and moves.
