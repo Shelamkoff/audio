@@ -205,3 +205,55 @@ test('native settings events update an empty player and failed changes report ac
   assert.throws(() => player.setVolume(.8), { name: 'NotSupportedError' });
   assert.equal(player.state.volume, .5);
 });
+
+test('scrubbing pauses native audio, previews without seeking and commits only once', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  let time=20,writes=0;
+  Object.defineProperty(media,'currentTime',{get:()=>time,set:value=>{writes++;time=value;}});
+  const scrub=player.beginScrub();
+  assert.equal(media.paused,true);assert.equal(player.state.status,'paused');
+  for(let i=0;i<50;i++)scrub.preview(i);
+  assert.equal(player.state.scrubTime,49);assert.equal(player.state.currentTime,20);assert.equal(writes,0);
+  const done=scrub.commit();assert.equal(writes,1);assert.equal(time,49);assert.equal(player.state.scrubTime,null);
+  media.plays.at(-1).resolve();await done;assert.equal(player.state.status,'playing');
+  await scrub.commit();assert.equal(writes,1);
+});
+test('cancel restores previous intent without seeking; paused scrub does not play', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);media.currentTime=12;
+  const scrub=player.beginScrub();scrub.preview(80);
+  const done=scrub.cancel();media.plays.at(-1).resolve();await done;
+  assert.equal(media.currentTime,12);assert.equal(player.state.status,'playing');
+  player.pause();const paused=player.beginScrub();paused.preview(44);await paused.commit();
+  assert.equal(media.currentTime,44);assert.equal(media.paused,true);assert.equal(media.plays.length,2);
+});
+test('external commands and source changes supersede scrub without stale seek or resume', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  const a=player.beginScrub();a.preview(35);player.pause();await a.commit();assert.equal(media.currentTime,0);assert.equal(player.state.scrubTime,null);
+  const b=player.beginScrub();b.preview(20);player.select('b');await b.cancel();assert.equal(player.state.currentTrack.id,'b');assert.equal(media.plays.length,1);
+  media.ready();const c=player.beginScrub();c.preview(80);player.seek(5);await c.commit();assert.equal(media.currentTime,5);
+  const d=player.beginScrub();d.preview(10);player.destroy();await d.commit();assert.equal(player.state.status,'destroyed');
+});
+test('scrub ownership transfers between views, and metadata edits retain the session', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  const a=player.beginScrub();a.preview(20);const b=player.beginScrub();b.preview(35);
+  await a.commit();assert.equal(player.state.scrubTime,35);assert.equal(media.currentTime,0);
+  player.setPlaylist(player.state.playlist.withUpdatedTrack({id:'a',src:'/a.wav',title:'Edited'}));
+  assert.equal(player.state.scrubTime,35);const done=b.commit();media.plays.at(-1).resolve();await done;assert.equal(media.currentTime,35);
+});
+test('seek to end does not unexpectedly restart; error invalidates active scrub', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  const a=player.beginScrub();a.preview(120);await a.commit();assert.equal(media.currentTime,120);assert.equal(media.plays.length,1);assert.equal(media.paused,true);
+  const b=player.beginScrub();b.preview(20);media.error={code:3};media.fire('error');await b.commit();assert.equal(player.state.status,'error');assert.equal(player.state.scrubTime,null);
+});
+test('lost seekable range invalidates scrub without resuming or writing time', async () => {
+  const {player,media}=setup();media.ready();await start(player,media);
+  const scrub=player.beginScrub();scrub.preview(25);media.seekable=ranges();media.fire('progress');
+  assert.equal(scrub.active,false);assert.equal(player.state.scrubTime,null);await scrub.commit();
+  assert.equal(media.currentTime,0);assert.equal(media.paused,true);assert.equal(media.plays.length,1);
+});
+test('begin while play is pending aborts previous promise and resumes exactly once', async () => {
+  const {player,media}=setup();media.ready();const pending=player.play();
+  const scrub=player.beginScrub();await assert.rejects(pending,{name:'AbortError'});
+  scrub.preview(15);const done=scrub.commit();media.plays[0].reject(new DOMException('late','AbortError'));media.plays[1].resolve();await done;
+  assert.equal(media.currentTime,15);assert.equal(player.state.status,'playing');assert.equal(media.plays.length,2);
+});

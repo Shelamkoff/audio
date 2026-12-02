@@ -7,9 +7,11 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{start:number,end:number}>} TimeRange */
 /** @typedef {Readonly<{code:'aborted'|'network'|'decode'|'unsupported'|'not-allowed'|'unknown',message:string,recoverable:boolean}>} PlaybackFailure */
 /** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
-/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
+/** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(state:PlayerState)=>void} Listener */
 /** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void}} Attempt */
+/** @typedef {{time:number,resume:boolean}} Scrub */
+/** @typedef {Readonly<{active:boolean,preview(seconds:number):void,commit():Promise<void>,cancel():Promise<void>}>} ScrubSession */
 
 const mediaEvents = ['loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','timeupdate','progress','seeking','seeked','volumechange','ratechange','emptied'];
 /** @type {readonly TimeRange[]} */
@@ -82,6 +84,7 @@ export class AudioPlayer {
   /** @type {PlaybackStatus} */ #status = 'empty';
   /** @type {PlaybackFailure|null} */ #error = null;
   /** @type {Attempt|null} */ #pending = null;
+  /** @type {Scrub|null} */ #scrub = null;
   #intent = false;
   #buffering = false;
   /** @type {PlayerState|null} */ #snapshot = null;
@@ -136,7 +139,7 @@ export class AudioPlayer {
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
       seekable:active ? readRanges(media.seekable,previous?.seekable ?? emptyRanges) : emptyRanges,
-      buffering:this.#buffering,seeking:active && media.seeking,playPending:this.#pending !== null,
+      buffering:this.#buffering,seeking:active && media.seeking,scrubTime:this.#scrub?.time ?? null,playPending:this.#pending !== null,
       volume:media?.volume ?? previous?.volume ?? 1,muted:media?.muted ?? previous?.muted ?? false,playbackRate:media?.playbackRate ?? previous?.playbackRate ?? 1,
       repeat:this.#repeat,shuffle:this.#order.shuffle,canNext:this.#order.adjacent(this.#selected,1,this.#repeat) !== null,canPrevious:this.#order.adjacent(this.#selected,-1,this.#repeat) !== null,error:this.#error
     });
@@ -160,7 +163,7 @@ export class AudioPlayer {
 
   #cancel() {
     const pending = this.#pending;
-    this.#pending = null; this.#intent = false; this.#buffering = false;
+    this.#pending = null; this.#scrub = null; this.#intent = false; this.#buffering = false;
     pending?.reject(aborted());
   }
 
@@ -207,6 +210,7 @@ export class AudioPlayer {
   /** @returns {Promise<void>} */
   #start() {
     if (this.#pending) return this.#pending.promise;
+    this.#scrub = null;
     const media = this.#audio();
     if (this.#status === 'error') this.#load(this.#selected);
     this.#error = null; this.#intent = true;
@@ -246,25 +250,71 @@ export class AudioPlayer {
     else this.#load(this.#selected);
     this.#emit();
   }
-  /** @param {number} seconds */
-  seek(seconds) {
+  /** @param {number} seconds @returns {number} */
+  #seekTarget(seconds) {
     const media = this.#audio(); numberIn(seconds,0,Number.MAX_VALUE,'seek time');
-    if (this.#selected === null || media.seekable.length === 0) throw failure('InvalidStateError','Audio is not seekable');
-    let target = media.seekable.start(0), distance = Infinity;
-    for (let i=0;i<media.seekable.length;i++) {
-      const point = Math.max(media.seekable.start(i),Math.min(seconds,media.seekable.end(i)));
+    const ranges=media.seekable;
+    if (this.#selected === null || media.error || this.#status==='error' || ranges.length === 0) throw failure('InvalidStateError','Audio is not seekable');
+    let target = ranges.start(0), distance = Infinity;
+    for (let i=0;i<ranges.length;i++) {
+      const point = Math.max(ranges.start(i),Math.min(seconds,ranges.end(i)));
       const diff = Math.abs(seconds-point);
       if (diff < distance) { target=point; distance=diff; }
     }
+    return target;
+  }
+  /** @param {number} seconds */
+  seek(seconds) {
+    const media=this.#audio(), target=this.#seekTarget(seconds);
+    this.#scrub=null;
     media.currentTime=target;
     if (this.#status==='ended' && !media.ended) this.#status='paused';
     this.#emit();
+  }
+  /**
+   * Start an exclusive preview transaction; actual media time is untouched
+   * until commit. A newer transaction or transport command supersedes it.
+   * @returns {ScrubSession}
+   */
+  beginScrub() {
+    const media=this.#audio();
+    const time=this.#seekTarget(media.currentTime);
+    const resume=this.#scrub?.resume ?? this.#intent;
+    this.#cancel(); media.pause();
+    if (this.#status!=='ended') this.#status='paused';
+    const session={time,resume}; this.#scrub=session;
+    const active=()=>this.#scrub===session;
+    const player=this;
+    const handle=Object.freeze({
+      get active(){return active();},
+      /** @param {number} seconds */
+      preview(seconds){if(active()){session.time=player.#seekTarget(seconds);player.#emit();}},
+      commit(){return player.#finishScrub(session,true);},
+      cancel(){return player.#finishScrub(session,false);}
+    });
+    this.#emit(); return handle;
+  }
+  /** @param {Scrub} session @param {boolean} commit @returns {Promise<void>} */
+  async #finishScrub(session,commit) {
+    if (this.#scrub!==session) return;
+    this.#scrub=null;
+    const media=this.#audio();
+    try {
+      if (commit) {
+        media.currentTime=this.#seekTarget(session.time);
+        if(this.#status==='ended' && !media.ended)this.#status='paused';
+      }
+      // Explicitly seeking to the end must not restart the recording.
+      if(session.resume && !media.error && !media.ended && (!Number.isFinite(media.duration)||media.currentTime<media.duration)) {
+        await this.#start(); return;
+      }
+    } finally { this.#emit(); }
   }
   /** @param {1|-1} direction @returns {Promise<boolean>} */
   async #navigate(direction) {
     this.#audio(); const id = this.#order.adjacent(this.#selected,direction,this.#repeat);
     if (id === null) return false;
-    const resume = this.#intent; this.#load(id);
+    const resume = this.#scrub?.resume ?? this.#intent; this.#load(id);
     if (resume) await this.#start(); else this.#emit();
     return true;
   }
@@ -302,8 +352,9 @@ export class AudioPlayer {
       if (type === 'volumechange' || type === 'ratechange') this.#emit();
       return;
     }
+    if(this.#scrub && media.seekable.length===0)this.#scrub=null;
     if (type === 'error' && media.error) {
-      const pending=this.#pending; this.#pending=null; this.#intent=false; this.#buffering=false;
+      const pending=this.#pending; this.#pending=null; this.#scrub=null; this.#intent=false; this.#buffering=false;
       this.#error=nativeFailure(media.error.code); this.#status='error'; pending?.reject(asException(this.#error));
     } else if (type === 'ended' && media.ended && this.#intent) {
       this.#intent=false; this.#buffering=false;
