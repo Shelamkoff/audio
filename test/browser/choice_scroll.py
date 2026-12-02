@@ -64,8 +64,8 @@ with sync_playwright() as playwright:
         assert shrunk['height']<before['height'], (before,shrunk)
         assert shrunk['visible'] and shrunk['scroll']>0 and shrunk['expanded']=='true', shrunk
         assert page.evaluate('commits.length===0') and shrunk['focused']
-        # A positioning pass must not clamp the scroll offset while measuring
-        # a temporarily larger natural height.
+        # Horizontal movement must not reset scroll or transiently resize
+        # the panel. Only the anchor's horizontal position has changed.
         page.evaluate("document.querySelector('#host').style.transform='translateX(-1px)'");settle(page)
         moved=measure(page)
         assert abs(moved['left']-shrunk['left']+1)<1, (shrunk,moved)
@@ -92,6 +92,56 @@ with sync_playwright() as playwright:
         assert control.get_attribute('aria-expanded')=='false' and control.inner_text()=='2×'
         assert page.evaluate('commits.join(",")==="2"')
         page.evaluate('choice.destroy()')
+    # At a fixed anchor height, every horizontal placement should require at
+    # most one panel style mutation. Instrument real DOM mutations in a single
+    # task so observers cannot mask transient height changes between moves.
+    page.set_viewport_size({'width':320,'height':220});mount(page,theme='dark')
+    page.get_by_role('combobox',name='Speed').click();page.keyboard.press('End');settle(page)
+    performance=page.evaluate('''()=>{
+      const host=document.querySelector('#host'),observer=new MutationObserver(()=>{});
+      observer.observe(panel,{attributes:true,attributeFilter:['style'],attributeOldValue:true});
+      const before=panel.scrollTop;
+      const height=panel.style.getPropertyValue('--_audio-select-available-height');
+      for(let i=1;i<=100;i++){
+        host.style.transform='translateX('+(-i%10)+'px)';
+        document.dispatchEvent(new Event('scroll'));
+      }
+      const records=observer.takeRecords();observer.disconnect();
+      const stableHeight=records.every(r=>{
+        const style=document.createElement('div').style;style.cssText=r.oldValue??'';
+        return style.getPropertyValue('--_audio-select-available-height')===height;
+      });
+      return {changes:records.length,stableHeight,before,after:panel.scrollTop};
+    }''')
+    assert performance['stableHeight'] and performance['changes']<=100,performance
+    assert performance['before']>0 and performance['before']==performance['after'],performance
+    assert measure(page)['visible'] and page.evaluate('commits.length===0')
+    page.evaluate('choice.destroy()')
+
+    # Prefer opening down whenever the actual capped panel fits there; use
+    # the larger upper space only when it would otherwise be clipped.
+    for scheme in ('light','dark'):
+        page.emulate_media(color_scheme=scheme)
+        page.set_viewport_size({'width':320,'height':500});mount(page,theme=scheme)
+        page.evaluate("document.querySelector('#host').style.marginTop='340px';document.querySelector('#host').style.setProperty('--audio-select-max-height','72px')")
+        page.get_by_role('combobox',name='Speed').click();page.keyboard.press('End');settle(page)
+        def geometry():
+            return page.evaluate('''()=>{
+              const p=panel.getBoundingClientRect(),t=choice.trigger.getBoundingClientRect();
+              return {top:p.top,bottom:p.bottom,height:p.height,anchorTop:t.top,anchorBottom:t.bottom};
+            }''')
+        down=geometry()
+        assert down['top']>=down['anchorBottom']+3 and down['bottom']<=495 and down['height']<=73,down
+        page.evaluate("document.querySelector('#host').style.setProperty('--audio-select-max-height','400px')");settle(page)
+        up=geometry()
+        assert up['bottom']<=up['anchorTop']-3 and up['top']>=5 and up['height']>down['height'],up
+        assert measure(page)['visible'] and page.evaluate('commits.length===0')
+        page.evaluate("document.querySelector('#host').style.marginTop='20px'");settle(page)
+        down_again=geometry()
+        assert down_again['top']>=down_again['anchorBottom']+3 and down_again['bottom']<=495,down_again
+        assert measure(page)['visible'] and page.evaluate('commits.length===0')
+        page.keyboard.press('Escape');page.evaluate('choice.destroy()')
+
     # Fallback layout is handled by CSS, but changes to its scrollport must
     # preserve the same active-option visibility and manual-scroll contract.
     for scheme in ('light','dark'):
@@ -134,5 +184,5 @@ with sync_playwright() as playwright:
         assert page.evaluate('trackedResizeObservers.size===0')
         page.evaluate('()=>{window.ResizeObserver=originalResizeObserver;}')
     assert not errors,errors
-    print('PASS: native popup resize, anchor movement, manual scroll, theme height and fallback keyboard scroll')
+    print('PASS: native popup resize, anchor movement, single-pass placement, manual scroll, theme height, side choice and fallback keyboard scroll',performance)
     browser.close()

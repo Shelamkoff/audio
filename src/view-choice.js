@@ -49,11 +49,10 @@ export function createChoice(doc,label,onSelect) {
     const right=left+(viewport?.width??doc.documentElement.clientWidth);
     const bottom=top+(viewport?.height??doc.documentElement.clientHeight);
     if(rect.bottom<=top||rect.top>=bottom||rect.right<=left||rect.left>=right){close();return;}
-    // Measuring the natural panel height may temporarily enlarge the
-    // scrollport and clamp scrollTop. Restore the user's original offset
-    // after the final constraints are applied. If the active option was
-    // visible before a shrink, keep it visible in the new scrollport.
-    const scrollTop=panel.scrollTop,previousHeight=Math.max(placedHeight,panel.clientHeight);
+    // With only final height constraints applied, the browser preserves or
+    // clamps manual scroll naturally. Reveal a previously visible active
+    // option after a shrink, without undoing deliberate manual scrolling.
+    const previousHeight=Math.max(placedHeight,panel.clientHeight);
     const activeNode=nodes[active];
     const panelTop=panel.getBoundingClientRect().top+panel.clientTop;
     const activeRect=activeNode?.getBoundingClientRect();
@@ -62,20 +61,20 @@ export function createChoice(doc,label,onSelect) {
       const margin=6,gap=4;
       panel.style.setProperty('--_audio-select-available-width',Math.max(0,right-left-margin*2)+'px');
       panel.style.setProperty('--_audio-select-trigger-width',rect.width+'px');
-      // Apply the host's maximum height before choosing the side of the trigger.
-      panel.style.setProperty('--_audio-select-available-height',Math.max(0,bottom-top-margin*2)+'px');
-      const wanted=panel.getBoundingClientRect().height;
+      // Measuring against the larger available side is sufficient to choose
+      // placement. Do not temporarily expand to the full viewport: that
+      // forces layout and can clamp the user's scroll position on every move.
       const below=Math.max(0,bottom-margin-rect.bottom-gap),above=Math.max(0,rect.top-gap-top-margin);
-      const upward=below<wanted&&above>below;
-      panel.style.setProperty('--_audio-select-available-height',Math.min(upward?above:below,Math.max(0,bottom-top-margin*2))+'px');
-      const width=panel.getBoundingClientRect().width,height=panel.getBoundingClientRect().height;
+      panel.style.setProperty('--_audio-select-available-height',Math.max(above,below)+'px');
+      const panelRect=panel.getBoundingClientRect();
+      const {width,height}=panelRect;
+      const upward=height>below&&above>below;
       const rtl=win.getComputedStyle(trigger).direction==='rtl';
       const x=rtl?rect.left:rect.right-width;
       panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))+'px';
       panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)+'px';
     }
     placedHeight=panel.clientHeight;
-    if(panel.scrollTop!==scrollTop)panel.scrollTop=scrollTop;
     if(keepActiveVisible&&activeNode)reveal(activeNode);
   }
   // ResizeObserver does not report position-only layout shifts. Track the
