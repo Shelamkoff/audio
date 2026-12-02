@@ -31,24 +31,37 @@ async function readUrl(url, maxBytes, signal) {
     throw new RangeError('Audio file exceeds the encoded byte limit');
   }
   const reader = body.getReader();
-  /** @type {Uint8Array[]} */ const chunks = [];
+  // Cancel the reader directly as well as passing the signal to fetch. A
+  // pending read then settles even if the response producer is stalled.
+  const abort = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  signal?.addEventListener('abort',abort,{once:true});
+  let buffer = new Uint8Array(0);
   let length = 0;
   try {
     for (;;) {
       signal?.throwIfAborted();
       const {done, value} = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       if (value.byteLength > maxBytes - length) throw new RangeError('Audio file exceeds the encoded byte limit');
-      chunks.push(value); length += value.byteLength;
+      if (value.byteLength === 0) continue;
+      const required=length+value.byteLength;
+      // Bound capacity by the encoded byte limit and avoid retaining one
+      // allocation/reference per network chunk, however fragmented the stream.
+      if (required>buffer.byteLength) {
+        const next=new Uint8Array(Math.min(maxBytes,Math.max(required,buffer.byteLength*2,8192)));
+        next.set(buffer.subarray(0,length));buffer=next;
+      }
+      buffer.set(value,length);length=required;
     }
   } catch (error) {
     void reader.cancel().catch(() => {});
     throw error;
-  } finally { reader.releaseLock(); }
-  const result = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
-  return result.buffer;
+  } finally {
+    signal?.removeEventListener('abort',abort);
+    reader.releaseLock();
+  }
+  return length===buffer.byteLength?buffer.buffer:buffer.slice(0,length).buffer;
 }
 
 /**

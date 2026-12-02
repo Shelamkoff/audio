@@ -77,3 +77,7 @@ The optional DOM view uses a private controlled select-only combobox for playbac
 ## Snapshot and seek boundary invariants
 
 A subscription receives only snapshots committed strictly after its registration, even when registered inside an existing listener during reentrant notification delivery. Existing listeners retain ordered delivery; unsubscribe suppresses queued delivery. Seek and scrub clamp outside all normalized seekable intervals before comparing adjacent gap endpoints (ties choose the earlier endpoint), including very large finite inputs. Regression tests: `test/controller-lifecycle.test.js`.
+
+## Encoded waveform response collection
+
+The response reader is explicitly canceled on abort and releases its lock and abort listener in all completion paths. Encoded chunks are copied into a geometrically growing contiguous buffer whose capacity never exceeds the configured encoded byte limit, rather than retained individually. The decoder receives exactly the collected byte length. Native decoder allocation is still outside this encoded-size bound. Regression tests: `test/waveform-stream.test.js`.
