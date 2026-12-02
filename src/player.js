@@ -88,8 +88,9 @@ export class AudioPlayer {
   #intent = false;
   #buffering = false;
   /** @type {PlayerState|null} */ #snapshot = null;
-  /** @type {Map<object,Listener>} */ #listeners = new Map();
-  /** @type {PlayerState[]} */ #notifications = [];
+  /** @type {Map<object,{listener:Listener,after:number}>} */ #listeners = new Map();
+  /** @type {{state:PlayerState,revision:number}[]} */ #notifications = [];
+  #revision = 0;
   #notifying = false;
   /** @type {((error:unknown)=>void)|undefined} */ #onListenerError;
   #handleEvent = (/** @type {Event} */ event) => this.#onMedia(event.type);
@@ -122,7 +123,7 @@ export class AudioPlayer {
     this.#audio();
     if (typeof listener !== 'function') throw new TypeError('Expected a listener');
     const key = {};
-    this.#listeners.set(key, listener);
+    this.#listeners.set(key, {listener,after:this.#revision});
     return () => { this.#listeners.delete(key); };
   }
 
@@ -145,16 +146,19 @@ export class AudioPlayer {
     });
     if (previous && Object.keys(next).every(key => { const k = /** @type {keyof PlayerState} */ (key); return next[k] === previous[k]; })) return;
     this.#snapshot = next;
-    this.#notifications.push(next);
+    this.#notifications.push({state:next,revision:++this.#revision});
     if (this.#notifying) return;
     this.#notifying = true;
     try {
       while (this.#notifications.length) {
-        const state = this.#notifications.shift();
-        if (!state) continue;
-        for (const [key, listener] of [...this.#listeners]) {
-          if (!this.#listeners.has(key)) continue;
-          try { listener(state); } catch (error) { try { this.#onListenerError?.(error); } catch { /* isolate */ } }
+        const notification = this.#notifications.shift();
+        if (!notification) continue;
+        const {state,revision}=notification;
+        for (const [key, subscription] of [...this.#listeners]) {
+          // Subscribers start after the snapshot that existed at registration,
+          // including snapshots queued by a reentrant command.
+          if (revision<=subscription.after || !this.#listeners.has(key)) continue;
+          try { subscription.listener(state); } catch (error) { try { this.#onListenerError?.(error); } catch { /* isolate */ } }
         }
         if (state.status === 'destroyed') { this.#listeners.clear(); this.#onListenerError = undefined; }
       }
@@ -255,13 +259,20 @@ export class AudioPlayer {
     const media = this.#audio(); numberIn(seconds,0,Number.MAX_VALUE,'seek time');
     const ranges=media.seekable;
     if (this.#selected === null || media.error || this.#status==='error' || ranges.length === 0) throw failure('InvalidStateError','Audio is not seekable');
-    let target = ranges.start(0), distance = Infinity;
-    for (let i=0;i<ranges.length;i++) {
-      const point = Math.max(ranges.start(i),Math.min(seconds,ranges.end(i)));
-      const diff = Math.abs(seconds-point);
-      if (diff < distance) { target=point; distance=diff; }
+    // Native TimeRanges are sorted and normalized. Clamp outside the entire
+    // range before comparing distances so very large finite targets cannot
+    // lose the distinction between different endpoints through subtraction.
+    const first=ranges.start(0);
+    if(seconds<=first)return first;
+    let end=ranges.end(0);
+    if(seconds<=end)return seconds;
+    for(let i=1;i<ranges.length;i++) {
+      const start=ranges.start(i);
+      if(seconds<start)return seconds-end<=start-seconds?end:start;
+      end=ranges.end(i);
+      if(seconds<=end)return seconds;
     }
-    return target;
+    return end;
   }
   /** @param {number} seconds */
   seek(seconds) {

@@ -73,3 +73,7 @@ The pointer interaction, shared preview state and lifecycle contract in [ui-chec
 ## Custom selector and density
 
 The optional DOM view uses a private controlled select-only combobox for playback speed, sharing the same component with the demo theme selector. The value remains owned by the player. Popup focus, commit/cancel semantics, scoped dismissal and observer teardown, fallback and theme tokens are specified in [ui-checklist.md](ui-checklist.md). No runtime dependency is introduced. Compact density is configurable independently of playback, timeline and theme.
+
+## Snapshot and seek boundary invariants
+
+A subscription receives only snapshots committed strictly after its registration, even when registered inside an existing listener during reentrant notification delivery. Existing listeners retain ordered delivery; unsubscribe suppresses queued delivery. Seek and scrub clamp outside all normalized seekable intervals before comparing adjacent gap endpoints (ties choose the earlier endpoint), including very large finite inputs. Regression tests: `test/controller-lifecycle.test.js`.
