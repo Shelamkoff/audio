@@ -52,7 +52,7 @@ Unchanged text, attributes, input values and style properties are not reassigned
 
 ## DOM test quality gate
 
-Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the lifecycle, selector lifecycle and selector visibility scenarios on independent temporary source mutations. All 13 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
+Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility and integration contract scenarios on independent temporary source mutations. All 15 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
 
 ## Destroyed views and stress fixtures
 
@@ -65,3 +65,5 @@ Structural edits preserve a longest increasing subsequence of surviving row indi
 ## Embedding failure boundaries
 
 View actions report local failures only for the latest command and its selected source. Native controller errors remain authoritative; a late rejection from a replaced source cannot display a generic error over the new track. View destruction and failed mount share a cleanup path that releases the window listener, subscription, custom selector and DOM. Pending native play reactions retain only a detachable error-report cell after view destruction; the host-owned controller may continue its operation. `test/browser/integration_contract.py` covers real invalid audio followed by selection of a valid source, current setting failures and mount rollback. The Chromium resource stress scenario additionally checks detached-root reachability while a deliberately stalled native play promise and its controller remain live.
+
+The waveform equality fixture supplies a distinct immutable array with the same sample values, not just a metadata edit that reuses a canonical array. A canceled native popover is checked in the same JavaScript task for any transient writes to expanded and active-descendant attributes, before observer or animation-frame cleanup. The integration contract also detects view-local artwork URL resolution and lost artwork-only rebasing.

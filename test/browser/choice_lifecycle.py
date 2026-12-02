@@ -47,7 +47,16 @@ with sync_playwright() as playwright:
     if page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"):
         # A host is allowed to cancel beforetoggle. A hidden panel may not
         # publish an expanded combobox or create an active descendant.
-        page.evaluate("panel().addEventListener('beforetoggle',e=>{if(e.newState==='open')e.preventDefault()},{once:true});c.trigger.click()")
+        # Check in the same JavaScript task, before the next animation frame
+        # or observer notification could hide a transiently expanded state.
+        assert page.evaluate("""()=>{
+          const observer=new MutationObserver(()=>{});
+          observer.observe(c.trigger,{attributes:true,attributeFilter:['aria-expanded','aria-activedescendant']});
+          panel().addEventListener('beforetoggle',e=>{if(e.newState==='open')e.preventDefault()},{once:true});
+          c.trigger.click();
+          const records=observer.takeRecords();observer.disconnect();
+          return choiceClosed()&&!panel().matches(':popover-open')&&records.length===0;
+        }"""), 'canceled popover published an expanded state'
         assert page.evaluate("choiceClosed()&&!panel().matches(':popover-open')")
         page.evaluate('c.trigger.click()')
         assert page.evaluate("c.trigger.getAttribute('aria-expanded')==='true'&&panel().matches(':popover-open')")

@@ -166,6 +166,14 @@ with sync_playwright() as playwright:
       player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,title:'Updated'}));
       return bar===root.querySelector('.audio-player__waveform > svg rect')&&row('a')===trackRow&&root.querySelector('.audio-player__title').textContent==='Updated';
     }'''), 'unchanged waveform rebuilt'
+    # Canonical arrays now survive ordinary metadata edits. Explicitly supply
+    # a fresh equal-value array so the geometry comparison is exercised too.
+    assert page.evaluate('''()=>{
+      const bar=root.querySelector('.audio-player__waveform > svg rect');
+      const waveform=player.state.currentTrack.waveform;
+      player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,waveform:[...waveform]}));
+      return waveform!==player.state.currentTrack.waveform&&bar===root.querySelector('.audio-player__waveform > svg rect');
+    }'''), 'fresh equal waveform rebuilt'
     assert page.evaluate('''()=>{
       const bar=root.querySelector('.audio-player__waveform > svg rect');
       player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,waveform:[.8,.2]}));

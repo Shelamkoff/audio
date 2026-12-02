@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VIEW = 'view_lifecycle.py'
 CHOICE = 'choice_lifecycle.py'
 VISIBILITY = 'choice_visibility.py'
+INTEGRATION = 'integration_contract.py'
 MUTANTS = (
     (VIEW, 'view.js', 'read document focus instead of shadow focus',
      'const focused=treeFocus(), documentFocus=doc.activeElement;',
@@ -36,6 +37,12 @@ MUTANTS = (
      'const changed=peaks!==current;'),
     (VIEW, 'view-graphics.js', 'ignore changed samples with unchanged array length',
      '||peaks.some((peak,i)=>peak!==current?.[i])', ''),
+    (INTEGRATION, 'view.js', 'resolve artwork against the view document instead of the controller',
+     'const url=showArtwork?state.currentArtwork:null;',
+     'const url=showArtwork&&track?.artwork?new URL(track.artwork,doc.baseURI).href:null;'),
+    (INTEGRATION, 'view.js', 'ignore artwork-only rebasing when the track identity survives',
+     'if (url!==artworkUrl) { artworkUrl=url;',
+     'if (url!==artworkUrl && previousState?.currentTrack!==track) { artworkUrl=url;'),
     (CHOICE, 'view-choice.js', 'expand ARIA after native opening is canceled',
      "if(openingCancelled||!canOpen()||!trigger.matches(':focus')||(topLayer&&!panel.matches(':popover-open')))return;",
      "if(openingCancelled||!canOpen()||!trigger.matches(':focus'))return;"),
@@ -68,9 +75,9 @@ def main():
         shutil.copytree(ROOT / 'src', workspace / 'src')
         target = workspace / 'test' / 'browser'
         target.mkdir(parents=True)
-        for name in ('launch.py', VIEW, CHOICE, VISIBILITY):
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION):
             shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
-        for scenario in (VIEW, CHOICE, VISIBILITY):
+        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION):
             result = run(workspace, scenario)
             if result is None or result.returncode or 'SKIP:' in result.stdout:
                 print('Baseline must pass without skips: ' + scenario, file=sys.stderr)
