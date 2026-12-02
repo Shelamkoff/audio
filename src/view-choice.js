@@ -29,13 +29,18 @@ export function createChoice(doc,label,onSelect) {
   /** @type {ResizeObserver|null} */ let observer=null;
   /** @type {readonly Choice[]} */ let choices=[];
   /** @type {HTMLElement[]} */ let nodes=[];
+  /** @type {DOMRect|null} */ let anchorRect=null;
+  /** @type {number|null} */ let positionFrame=null;
   let value='',active=-1,opened=false,disposed=false;
+  let opening=false,openingCancelled=false,closing=false;
   let search='',searchedAt=0;
 
   function place() {
     if(!opened||!topLayer||!win)return;
     if(!trigger.isConnected){close();return;}
     const rect=trigger.getBoundingClientRect();
+    if(rect.width<=0||rect.height<=0){close();return;}
+    anchorRect=rect;
     const viewport=win.visualViewport;
     const left=viewport?.offsetLeft??0,top=viewport?.offsetTop??0;
     const right=left+(viewport?.width??doc.documentElement.clientWidth);
@@ -56,6 +61,17 @@ export function createChoice(doc,label,onSelect) {
     panel.style.left=Math.max(left+margin,Math.min(x,right-margin-width))+'px';
     panel.style.top=Math.max(top+margin,upward?rect.top-gap-height:rect.bottom+gap)+'px';
   }
+  // ResizeObserver does not report position-only layout shifts. Track the
+  // anchor only while the top-layer popup is open; unchanged frames do not
+  // write styles. Never keep a frame callback after close or destruction.
+  function monitorPosition() {
+    positionFrame=null;
+    if(!opened||!topLayer||!win)return;
+    if(!trigger.isConnected||!panel.matches(':popover-open')){close();return;}
+    const rect=trigger.getBoundingClientRect();
+    if(!anchorRect||rect.x!==anchorRect.x||rect.y!==anchorRect.y||rect.width!==anchorRect.width||rect.height!==anchorRect.height)place();
+    if(opened)positionFrame=win.requestAnimationFrame(monitorPosition);
+  }
   /** @param {number} index @param {boolean} [scroll] */
   function highlight(index,scroll=true) {
     active=Math.max(0,Math.min(index,choices.length-1));
@@ -69,20 +85,45 @@ export function createChoice(doc,label,onSelect) {
       else if(nr.bottom>pr.bottom)panel.scrollTop+=nr.bottom-pr.bottom;
     }
   }
+  function hidePanel() {
+    if(topLayer){if(panel.matches(':popover-open'))panel.hidePopover();}else panel.hidden=true;
+  }
   function close() {
+    if(opening)openingCancelled=true;
     if(!opened)return;
     opened=false;openEvents?.abort();openEvents=null;observer?.disconnect();observer=null;
+    if(positionFrame!==null)win?.cancelAnimationFrame(positionFrame);
+    positionFrame=null;anchorRect=null;
     trigger.setAttribute('aria-expanded','false');trigger.removeAttribute('aria-activedescendant');
     for(const node of nodes)node.removeAttribute('data-active');
     search='';searchedAt=0;
-    if(topLayer){if(panel.matches(':popover-open'))panel.hidePopover();}else panel.hidden=true;
+    closing=true;
+    try{hidePanel();}finally{closing=false;}
+  }
+  function canOpen() {
+    return !disposed&&!trigger.disabled&&choices.length>0&&trigger.isConnected&&panel.isConnected;
   }
   /** @param {number} [index] */
   function open(index=choices.findIndex(choice=>choice.value===value)) {
-    if(disposed||trigger.disabled||opened||!choices.length||!trigger.isConnected)return;
-    trigger.focus({preventScroll:true});
-    if(topLayer)panel.showPopover();else panel.hidden=false;
-    opened=true;trigger.setAttribute('aria-expanded','true');
+    if(opened||opening||closing||!canOpen())return;
+    opening=true;openingCancelled=false;
+    try {
+      trigger.focus({preventScroll:true});
+      // Host focus and beforetoggle listeners may close, remove, disable or
+      // destroy the owner synchronously. A canceled native open must never
+      // publish an expanded ARIA state or install open-lifetime listeners.
+      if(openingCancelled||!canOpen()||!trigger.matches(':focus'))return;
+      try{if(topLayer)panel.showPopover();else panel.hidden=false;}
+      catch(error){
+        if(error instanceof (win?.DOMException??DOMException)&&error.name==='InvalidStateError')return;
+        throw error;
+      }
+      if(openingCancelled||!canOpen()||!trigger.matches(':focus')||(topLayer&&!panel.matches(':popover-open')))return;
+      opened=true;trigger.setAttribute('aria-expanded','true');
+    } finally {
+      if(!opened){closing=true;try{hidePanel();}finally{closing=false;}}
+      opening=false;openingCancelled=false;
+    }
     openEvents=new Abort();const options={signal:openEvents.signal};
     // Each shadow boundary can hide inner nodes from an outer composedPath.
     // Observe at each boundary, treating its child host as potentially inside.
@@ -106,6 +147,7 @@ export function createChoice(doc,label,onSelect) {
     win?.visualViewport?.addEventListener('scroll',place,options);
     if(topLayer&&win?.ResizeObserver){observer=new win.ResizeObserver(place);observer.observe(trigger);observer.observe(panel);}
     place();highlight(Math.max(0,index));
+    if(opened&&topLayer&&win)positionFrame=win.requestAnimationFrame(monitorPosition);
   }
   /** @param {number} index */
   function commit(index) {
@@ -177,5 +219,5 @@ export function createChoice(doc,label,onSelect) {
       place();highlight(index<0?choices.findIndex(choice=>choice.value===value):index);
     }
   }
-  return {element,trigger,update,close,destroy(){if(disposed)return;close();disposed=true;lifetime.abort();element.remove();nodes=[];choices=[];}};
+  return {element,trigger,update,close,destroy(){if(disposed)return;disposed=true;close();lifetime.abort();element.remove();nodes=[];choices=[];}};
 }

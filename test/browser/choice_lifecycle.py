@@ -1,0 +1,103 @@
+"""Exercise the actual selector with synchronous host callbacks and layout shifts."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from launch import launch_browser
+
+root = Path(__file__).resolve().parents[2]
+source = (root / 'src' / 'view-choice.js').read_text()
+
+with sync_playwright() as playwright:
+    browser = launch_browser(playwright)
+    page = browser.new_page(viewport={'width': 700, 'height': 500})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_content('<main id="host"></main><button id="outside">Outside</button>')
+    # Minimal deterministic geometry; the full player stylesheet and theme are
+    # covered by choice.py. The native popover is real, not a mock.
+    page.add_style_tag(content='''
+        .audio-choice { display: inline-flex; position: relative; }
+        .audio-choice__trigger { min-height: 32px; }
+        .audio-choice__panel[popover] { position: fixed; inset: auto; margin: 0; }
+        .audio-choice__panel { padding: 4px; max-height: var(--_audio-select-available-height, 300px); overflow: auto; }
+        .audio-choice__option { min-height: 32px; padding: 4px; }
+    ''')
+    page.evaluate('''async source=>{
+      const nativeRequest=window.requestAnimationFrame.bind(window);
+      const nativeCancel=window.cancelAnimationFrame.bind(window);
+      window.frames=new Set();window.frameRuns=0;
+      window.requestAnimationFrame=callback=>{
+        const id=nativeRequest(time=>{frames.delete(id);frameRuns++;callback(time);});
+        frames.add(id);return id;
+      };
+      window.cancelAnimationFrame=id=>{frames.delete(id);nativeCancel(id);};
+      window.createChoice=(await import(URL.createObjectURL(new Blob([source],{type:'text/javascript'})))).createChoice;
+      window.options=[{value:'a',label:'Alpha'},{value:'b',label:'Beta'}];
+      window.selected=[];
+      window.make=()=>{
+        const c=createChoice(document,'Selection',value=>{selected.push(value);c.update(options,value);});
+        document.querySelector('#host').append(c.element);c.update(options,'a');return c;
+      };
+      window.reset=()=>{window.c?.destroy();window.c=make();};
+      window.reset();
+      window.panel=()=>c.element.querySelector('[role=listbox]');
+      window.choiceClosed=()=>c.trigger.getAttribute('aria-expanded')==='false'&&!c.trigger.hasAttribute('aria-activedescendant')&&frames.size===0;
+    }''', source)
+
+    if page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"):
+        # A host is allowed to cancel beforetoggle. A hidden panel may not
+        # publish an expanded combobox or create an active descendant.
+        page.evaluate("panel().addEventListener('beforetoggle',e=>{if(e.newState==='open')e.preventDefault()},{once:true});c.trigger.click()")
+        assert page.evaluate("choiceClosed()&&!panel().matches(':popover-open')")
+        page.evaluate('c.trigger.click()')
+        assert page.evaluate("c.trigger.getAttribute('aria-expanded')==='true'&&panel().matches(':popover-open')")
+        page.evaluate('c.close()')
+        assert page.evaluate('choiceClosed()')
+
+        # Destroy, disable and explicit close are all legal during host focus
+        # or native beforetoggle callbacks. None may leak open-lifetime state.
+        for action in ('destroy','disable','close'):
+            page.evaluate('reset();document.querySelector("#outside").focus()')
+            page.evaluate("action=>{c.trigger.addEventListener('focus',()=>{if(action==='destroy')c.destroy();else if(action==='disable')c.update(options,'a',true);else c.close()},{once:true});c.trigger.click()}", action)
+            assert page.evaluate("choiceClosed()&&!panel().matches(':popover-open')")
+        for action in ('destroy','disable','close'):
+            page.evaluate('reset()')
+            page.evaluate("action=>{panel().addEventListener('beforetoggle',e=>{if(e.newState!=='open')return;if(action==='destroy')c.destroy();else if(action==='disable')c.update(options,'a',true);else c.close()},{once:true});c.trigger.click()}", action)
+            assert page.evaluate("choiceClosed()&&!panel().matches(':popover-open')"), action
+        # A position-only layout change does not resize the trigger. The open
+        # panel must follow the anchor and stop tracking after dismissal.
+        page.evaluate('reset();c.trigger.click()')
+        assert page.evaluate("panel().matches(':popover-open')")
+        page.evaluate("window.spacer=document.createElement('div');spacer.style.height='120px';c.element.before(spacer)")
+        page.wait_for_function("Math.abs(panel().getBoundingClientRect().top-c.trigger.getBoundingClientRect().bottom-4)<1")
+        assert page.evaluate('frames.size===1')
+        page.evaluate('c.close();window.closedFrameRuns=frameRuns')
+        page.wait_for_timeout(100)
+        assert page.evaluate('choiceClosed()&&frameRuns===closedFrameRuns')
+        page.evaluate('spacer.remove();c.trigger.click();c.destroy()')
+        assert page.evaluate('choiceClosed()&&!c.trigger.isConnected')
+        # Reopening after an externally hidden popover leaves no stale state.
+        page.evaluate('reset();c.trigger.click();panel().hidePopover()')
+        page.wait_for_function('choiceClosed()')
+        page.evaluate('c.trigger.click()')
+        assert page.evaluate("panel().matches(':popover-open')")
+        page.evaluate('c.destroy()')
+        assert page.evaluate('choiceClosed()')
+        print('PASS: canceled native open, reentrant focus/beforetoggle, anchor movement and frame cleanup')
+    else:
+        print('SKIP: native popover not supported in this engine')
+
+    # Uninterrupted controlled selection must continue to work after all
+    # cancellation cases, including the feature-detected inline fallback.
+    page.evaluate('''()=>{const original=HTMLElement.prototype.showPopover;
+        try{HTMLElement.prototype.showPopover=undefined;reset();}
+        finally{HTMLElement.prototype.showPopover=original;}}''')
+    page.get_by_role('combobox', name='Selection').click()
+    page.keyboard.press('End')
+    assert page.evaluate('selected.length===0')
+    page.keyboard.press('Enter')
+    assert page.evaluate("choiceClosed()&&selected.length===1&&selected[0]==='b'")
+    page.evaluate('c.destroy()')
+    assert not errors, errors
+    print('PASS: normal controlled fallback selection and no uncaught errors')
+    browser.close()
