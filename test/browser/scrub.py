@@ -2,7 +2,7 @@
 import os
 import re
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 from launch import launch_browser
 from choice_helpers import choose_theme
 
@@ -183,6 +183,26 @@ with sync_playwright() as playwright:
     assert page.evaluate('writes.length===0 && nativeMedia.paused && player.state.scrubTime===12')
     page.keyboard.up('ArrowRight')
     assert page.evaluate('writes.length===1 && player.state.scrubTime===null && nativeMedia.paused && plays===beforePlays')
+    # The native seek to the end is asynchronous; Firefox can temporarily
+    # expose an empty TimeRanges while resolving it. Require real seekability
+    # again before starting the independent Escape scenario.
+    try:
+        page.wait_for_function("""!nativeMedia.seeking && !nativeMedia.error &&
+          !player.state.seeking && player.state.seekable.some(r=>r.start<=1 && r.end>=1) &&
+          Array.from({length:nativeMedia.seekable.length},(_,i)=>i).some(i=>
+            nativeMedia.seekable.start(i)<=1 && nativeMedia.seekable.end(i)>=1)""", timeout=5000)
+    except PlaywrightTimeoutError as error:
+        diagnostics=page.evaluate("""() => ({
+          status:player.state.status, time:player.state.currentTime,
+          duration:player.state.duration, seekable:player.state.seekable,
+          native:{time:nativeMedia.currentTime,duration:nativeMedia.duration,
+            seeking:nativeMedia.seeking,ended:nativeMedia.ended,
+            readyState:nativeMedia.readyState,error:nativeMedia.error?.code,
+            seekable:Array.from({length:nativeMedia.seekable.length},(_,i)=>
+              [nativeMedia.seekable.start(i),nativeMedia.seekable.end(i)])}
+        })""")
+        raise AssertionError(f'Native seekability did not recover after the end seek: {diagnostics}') from error
+    assert page.evaluate('writes.length===1 && nativeMedia.paused && plays===beforePlays')
     # Escape cancels a held seek key; its later release must not commit.
     page.evaluate('player.seek(1)');compact.get_by_role('button',name='Play',exact=True).click()
     page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
