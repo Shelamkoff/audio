@@ -171,7 +171,7 @@ The dependency-free mutation runner verifies the original unit suite, then runs 
 Browser integration checks (optional Python Playwright dependency; use the CI-pinned version):
 
 ```sh
-pip install playwright==1.57.0
+pip install playwright==1.65.3
 python -m playwright install chromium
 python test/browser/smoke.py
 python test/browser/view.py
@@ -190,7 +190,7 @@ python test/browser/loader.py
 
 Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The eleven offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. WebKit automation is not a substitute for testing Safari on physical Apple devices.
 
-The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises 28 curated independent mutations of playlist focus, scrub ownership, waveform rendering, artwork identity, custom selector lifecycle, scroll preservation and option styling contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification. The Chromium-only `python test/browser/resource_lifetime.py` checks repeated mount/destroy reachability (CDP GC) and a 10,000-row playlist. This uses minimal fixture styles and complements, rather than replaces, the visual scenarios.
+The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises curated independent mutations of playlist focus, scrub ownership, waveform rendering, artwork identity, custom selector lifecycle, scroll preservation and option styling contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification. The Chromium-only `python test/browser/resource_lifetime.py` checks repeated mount/destroy reachability (CDP GC) and a 10,000-row playlist. This uses minimal fixture styles and complements, rather than replaces, the visual scenarios.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 
