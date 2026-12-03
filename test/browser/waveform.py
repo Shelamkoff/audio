@@ -89,11 +89,12 @@ with sync_playwright() as playwright:
     assert page.evaluate('seekWrites.length===1 && seekWrites[0]===12'), page.evaluate('seekWrites')
     page.wait_for_function("!player.state.seeking || player.state.status==='error'")
     if page.evaluate("player.state.status==='error'"):
-        # The independent scrub.py test reproduces this exact-end decoder
-        # failure on the same demo WAV and verifies recovery with native audio.
-        assert page.evaluate("""player.state.error.code==='decode' &&
-          player.state.currentTime===12 && !player.state.seeking &&
-          !player.state.playPending && player.state.currentTrack.id==='demo-0'""")
+        # scrub.py independently verifies exact-end native failures and
+        # recovery. Require the actual native error and matching classification.
+        assert page.evaluate("""((observedMedia.error?.code===3 && player.state.error.code==='decode' && !player.state.error.recoverable) ||
+          (observedMedia.error?.code===2 && player.state.error.code==='network' && player.state.error.recoverable)) &&
+          player.state.currentTime===12 && !player.state.seeking && !player.state.buffering &&
+          !player.state.playPending && player.state.currentTrack.id==='demo-0'"""), page.evaluate('({state:player.state,native:nativeSnapshot()})')
         page.evaluate('player.stop()')
         page.wait_for_function("""player.state.status==='ready' && !player.state.error &&
           player.state.duration===12 && player.state.seekable.some(r=>r.start<=0 && r.end>=12)""")

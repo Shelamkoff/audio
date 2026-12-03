@@ -197,8 +197,8 @@ with sync_playwright() as playwright:
     page.keyboard.up('ArrowRight')
     assert page.evaluate('writes.length===1 && player.state.scrubTime===null && nativeMedia.paused && plays===beforePlays')
     # Resolve the actual native operation, not merely the synchronous write.
-    # A native decoder failure is acceptable only if independently reproduced
-    # on the very same recording without the controller.
+    # A native media failure is acceptable only if independently reproduced
+    # on the very same recording without the controller, with the same code.
     assert page.evaluate('writes[0].value===12 && writes[0].paused')
     try:
         page.wait_for_function("""(player.state.status==='error' && nativeMedia.error) ||
@@ -219,7 +219,9 @@ with sync_playwright() as playwright:
         raise AssertionError(f'Native end seek did not settle: {diagnostics}') from error
     assert page.evaluate('writes.length===1 && nativeMedia.paused && plays===beforePlays')
     if page.evaluate("player.state.status==='error'"):
-        assert page.evaluate("""nativeMedia.error.code===3 && player.state.error.code==='decode' &&
+        native_code=page.evaluate('nativeMedia.error.code')
+        assert page.evaluate("""(nativeMedia.error.code===3 && player.state.error.code==='decode' && !player.state.error.recoverable ||
+          nativeMedia.error.code===2 && player.state.error.code==='network' && player.state.error.recoverable) &&
           !player.state.seeking && !player.state.playPending && !player.state.buffering &&
           player.state.currentTrack.id==='demo-0' && player.state.currentTime===12"""), page.evaluate("""({
           state:{status:player.state.status,time:player.state.currentTime,duration:player.state.duration,
@@ -237,11 +239,10 @@ with sync_playwright() as playwright:
             page.wait_for_function('!endProbe.paused && endProbe.currentTime>1.02')
             page.evaluate('endProbe.pause();probeSeek(endProbe.duration)')
             page.wait_for_function('endProbe.error || !endProbe.seeking',timeout=5000)
-            assert page.evaluate('endProbe.error?.code===3'), page.evaluate("""({
+            assert page.evaluate('code=>endProbe.error?.code===code', native_code), page.evaluate("""({
               duration:endProbe.duration,time:endProbe.currentTime,seeking:endProbe.seeking,
               error:endProbe.error?.code,playError:window.probePlayError
             })""")
-            print('Native decoder reproduced the exact-end failure; controller error and recovery contract verified.')
         finally:
             page.evaluate('disposeEndProbe()')
         # Explicit recovery must reload the selected track without autoplay.
@@ -249,6 +250,7 @@ with sync_playwright() as playwright:
         page.wait_for_function("""player.state.status==='ready' && !player.state.error &&
           !player.state.seeking && player.state.seekable.some(r=>r.start<=1 && r.end>=1)""")
         assert page.evaluate("player.state.currentTrack.id==='demo-0' && nativeMedia.paused && plays===beforePlays")
+        print(f'Native exact-end failure reproduced (code {native_code}); controller classification and explicit recovery verified.')
     else:
         assert page.evaluate('Math.abs(player.state.currentTime-12)<.02 && !player.state.error')
     # Escape cancels a held seek key; its later release must not commit.

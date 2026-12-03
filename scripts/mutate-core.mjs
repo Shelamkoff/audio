@@ -23,6 +23,7 @@ const mutants=[
   ['player.js','keep playing intent after a native pause',"this.#intent=false; this.#buffering=false; this.#status='paused'; }","this.#buffering=false; this.#status='paused'; }"],
   ['player.js','prefer play rejection over native failure','const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);','const reason = error ?? (nativeError ? nativeFailure(nativeError.code) : nativeFailure(1));'],
   ['player.js','accept a resolved play on paused media','if (nativeError || error || this.#media.paused)','if (nativeError || error)'],
+  ['player.js','misclassify native network failure as decode',"code:'network',message:'Audio network error',recoverable:true","code:'decode',message:'Audio decoding failed',recoverable:false"],
   ['player.js','mark decode failure recoverable',"code:'decode',message:'Audio decoding failed',recoverable:false","code:'decode',message:'Audio decoding failed',recoverable:true"],
   ['player.js','do not roll back default playback rate','media.defaultPlaybackRate=defaultBefore; media.playbackRate=before;','media.playbackRate=before;'],
   ['player.js','choose the later endpoint on equal seek distance','seconds-end<=start-seconds?end:start','seconds-end<start-seconds?end:start'],
