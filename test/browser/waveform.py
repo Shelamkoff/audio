@@ -57,8 +57,21 @@ with sync_playwright() as playwright:
     seek.focus()
     page.keyboard.press('End')
     page.wait_for_function('player.state.currentTime > 11.8')
+    page.wait_for_function("!player.state.seeking || player.state.status==='error'")
+    if page.evaluate("player.state.status==='error'"):
+        # The independent scrub.py test reproduces this exact-end decoder
+        # failure on the same demo WAV and verifies recovery with native audio.
+        assert page.evaluate("""player.state.error.code==='decode' &&
+          player.state.currentTime===12 && !player.state.seeking &&
+          !player.state.playPending && player.state.currentTrack.id==='demo-0'""")
+        page.evaluate('player.stop()')
+        page.wait_for_function("""player.state.status==='ready' && !player.state.error &&
+          player.state.duration===12 && player.state.seekable.some(r=>r.start<=0 && r.end>=12)""")
+        page.evaluate('player.seek(7)')
+        page.wait_for_function('!player.state.seeking && Math.abs(player.state.currentTime-7)<.2')
+    seek.focus()
     page.keyboard.press('Home')
-    page.wait_for_function('player.state.currentTime < .2')
+    page.wait_for_function('!player.state.seeking && player.state.currentTime < .2 && !player.state.error')
     seek.click(position={'x':seek.bounding_box()['width']*.75,'y':seek.bounding_box()['height']/2})
     page.wait_for_function('Math.abs(player.state.currentTime-9)<.6')
     page.evaluate("player.seek(5); window.bar=document.querySelector('#compact .audio-player__waveform > svg rect')")
