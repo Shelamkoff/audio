@@ -59,7 +59,12 @@ with sync_playwright() as playwright:
       const {player,views,unbindWaveforms} = await import(moduleUrl);
       window.player=player;window.views=views;window.unbindWaveforms=unbindWaveforms;
     }''', {'files': files, 'demo': (root / 'demo' / 'demo.js').read_text()})
-    page.wait_for_function("player.state.status==='ready' && document.querySelector('#compact [data-timeline=waveform]')")
+    try:
+        page.wait_for_function("player.state.status==='ready' && document.querySelector('#compact [data-timeline=waveform]')",timeout=10000)
+    except PlaywrightTimeoutError as error:
+        diagnostics=page.evaluate("""()=>({status:player.state.status,duration:player.state.duration,
+          seekable:player.state.seekable,native:nativeSnapshot(),events:mediaTrace})""")
+        raise AssertionError(f'Initial waveform metadata did not settle: {diagnostics}') from error
     compact = page.locator('#compact')
     standard = page.locator('#standard')
     expanded = page.locator('#expanded')

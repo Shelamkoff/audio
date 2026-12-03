@@ -68,7 +68,12 @@ with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     }''', {'files':files})
     first = page.locator('#first')
     second = page.locator('#second')
-    page.wait_for_function("player.state.status==='ready' && Math.abs(player.state.duration-10)<.1 && player.state.seekable.some(r=>r.start<=.1 && r.end>=9.9)", timeout=10000)
+    try:
+        page.wait_for_function("player.state.status==='ready' && Math.abs(player.state.duration-10)<.1 && player.state.seekable.some(r=>r.start<=.1 && r.end>=9.9)", timeout=10000)
+    except PlaywrightTimeoutError as error:
+        diagnostics=page.evaluate("""()=>({status:player.state.status,duration:player.state.duration,
+          seekable:player.state.seekable,native:nativeSnapshot(),events:mediaTrace})""")
+        raise AssertionError(f'Initial HTTP metadata did not settle: {diagnostics}') from error
     assert first.locator('.audio-player__track').count() == 2
     assert second.locator('.audio-player__track').count() == 0
     assert first.get_by_text('<img src=x onerror=alert(1)>', exact=True).count() == 2

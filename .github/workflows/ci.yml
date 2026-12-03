@@ -95,6 +95,9 @@ jobs:
       - name: Diagnose native media reload after a WebKit integration failure
         if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' }}
         run: python test/browser/diagnose_native_reload.py
+      - name: Diagnose native format and preload differences on Linux WebKit
+        if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' && runner.os == 'Linux' }}
+        run: python test/browser/diagnose_native_formats.py
       - run: python test/browser/view_lifecycle.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/integration_contract.py

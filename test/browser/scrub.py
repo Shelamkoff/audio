@@ -221,7 +221,13 @@ with sync_playwright() as playwright:
     if page.evaluate("player.state.status==='error'"):
         assert page.evaluate("""nativeMedia.error.code===3 && player.state.error.code==='decode' &&
           !player.state.seeking && !player.state.playPending && !player.state.buffering &&
-          player.state.currentTrack.id==='demo-0' && player.state.currentTime===12""")
+          player.state.currentTrack.id==='demo-0' && player.state.currentTime===12"""), page.evaluate("""({
+          state:{status:player.state.status,time:player.state.currentTime,duration:player.state.duration,
+            seeking:player.state.seeking,pending:player.state.playPending,buffering:player.state.buffering,error:player.state.error},
+          native:{time:nativeMedia.currentTime,duration:nativeMedia.duration,paused:nativeMedia.paused,
+            seeking:nativeMedia.seeking,error:nativeMedia.error?{code:nativeMedia.error.code,message:nativeMedia.error.message}:null},
+          writes,plays,beforePlays
+        })""")
         page.evaluate('makeEndProbe(player.state.currentSource)')
         try:
             page.wait_for_function('endProbe.readyState>=1 && endProbe.duration===12 && endProbe.seekable.length>0')
