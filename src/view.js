@@ -348,6 +348,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
       if(pendingAction?.onError)clearAction();
     }
     const playing=state.status==='playing'||state.playPending;
+    const lifecycleChanged=previousState===null||(previousState.status==='destroyed')!==destroyed;
+    const playingChanged=previousState===null||(previousState.status==='playing'||previousState.playPending)!==playing;
     if (previousState?.currentTrack!==track || previousState===null) {
       setText(title,track ? track.title || text.untitled : text.empty);
       setText(artist,track ? [track.artist,track.album].filter(Boolean).join(' · ') : '');
@@ -355,9 +357,13 @@ export function mountAudioPlayer(holder, player, options = {}) {
     }
     const url=showArtwork?state.currentArtwork:null;
     if (url!==artworkUrl) { artworkUrl=url; artwork.hidden=url===null; if (url===null) artwork.removeAttribute('src'); else artwork.src=url; }
-    updateIcon(play,playing?text.pause:text.play,playing?'pause':'play'); setDisabled(play,!available);
-    setDisabled(more,destroyed);
-    setDisabled(previous,!state.canPrevious||destroyed);setDisabled(next,!state.canNext||destroyed);
+    // These controls are owned by the view, unlike native input values.
+    // Time-only snapshots need not even read their unchanged DOM state.
+    if(playingChanged)updateIcon(play,playing?text.pause:text.play,playing?'pause':'play');
+    if(lifecycleChanged||(previousState?.currentTrack!==null)!==(track!==null))setDisabled(play,!available);
+    if(lifecycleChanged)setDisabled(more,destroyed);
+    if(lifecycleChanged||previousState?.canPrevious!==state.canPrevious)setDisabled(previous,!state.canPrevious||destroyed);
+    if(lifecycleChanged||previousState?.canNext!==state.canNext)setDisabled(next,!state.canNext||destroyed);
     const range=state.seekable.length===1 ? state.seekable[0] : undefined;
     // A finite contiguous native range is usable even if the full length
     // is unknown. Its endpoint bounds the rail, not the recording length.
@@ -390,10 +396,19 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if(canSeek && range)for(const buffered of state.buffered){if(buffered.start>bufferEnd)break;bufferEnd=Math.max(bufferEnd,buffered.end);}
     const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(maximum-range.start))):0;
     setStyle(seekArea,'--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
-    setDisabled(shuffle,destroyed);setAttribute(shuffle,'aria-pressed',String(state.shuffle));
-    const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne}; relabel(repeat,text.repeat+': '+modes[state.repeat]);setAttribute(repeat,'data-active',String(state.repeat!=='off'));setDisabled(repeat,destroyed);
-    setControlIcon(mute,state.muted?'muted':'volume');setAttribute(mute,'title',state.muted?text.unmute:text.mute);setAttribute(mute,'aria-pressed',String(state.muted));setDisabled(mute,destroyed);setDisabled(volume,destroyed);if(volume.valueAsNumber!==state.volume)volume.value=String(state.volume);fillRange(volume,state.volume);
-    if(previousState?.playbackRate!==state.playbackRate || (previousState?.status==='destroyed')!==destroyed) {
+    if(lifecycleChanged){setDisabled(shuffle,destroyed);setDisabled(repeat,destroyed);setDisabled(mute,destroyed);setDisabled(volume,destroyed);}
+    if(previousState?.shuffle!==state.shuffle)setAttribute(shuffle,'aria-pressed',String(state.shuffle));
+    if(previousState?.repeat!==state.repeat){
+      const modes={off:text.repeatOff,all:text.repeatAll,one:text.repeatOne};
+      relabel(repeat,text.repeat+': '+modes[state.repeat]);setAttribute(repeat,'data-active',String(state.repeat!=='off'));
+    }
+    if(previousState?.muted!==state.muted){
+      setControlIcon(mute,state.muted?'muted':'volume');setAttribute(mute,'title',state.muted?text.unmute:text.mute);setAttribute(mute,'aria-pressed',String(state.muted));
+    }
+    // A native volume input may have changed without a controller snapshot
+    // change (e.g. a rejected setter); always reconcile its actual value.
+    if(volume.valueAsNumber!==state.volume)volume.value=String(state.volume);fillRange(volume,state.volume);
+    if(previousState?.playbackRate!==state.playbackRate || lifecycleChanged) {
       const value=String(state.playbackRate);
       rate.update(rates.includes(state.playbackRate)?rateOptions:[...rateOptions,{value,label:value+'×'}].sort((a,b)=>Number(a.value)-Number(b.value)),value,destroyed);
     }
@@ -401,8 +416,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if (layout==='playlist') {
       if (previousState?.playlist!==state.playlist) rebuildList(state);
       if(disposed)return;
-      if (selectedId!==track?.id) {if(selectedId!==null)syncRow(selectedId,false,false,null);selectedId=track?.id??null;}
-      if(selectedId!==null)syncRow(selectedId,true,playing,state.duration);
+      const selectionChanged=selectedId!==(track?.id??null);
+      if(selectionChanged){if(selectedId!==null)syncRow(selectedId,false,false,null);selectedId=track?.id??null;}
+      // rebuildList already synchronizes newly created and relabeled rows.
+      if(selectedId!==null&&(selectionChanged||playingChanged||previousState?.duration!==state.duration))syncRow(selectedId,true,playing,state.duration);
     }
     if (previousState?.status!==state.status || previousState?.error!==state.error) localError='';
     updateStatus(state); previousState=state;

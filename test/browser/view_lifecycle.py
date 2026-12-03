@@ -167,6 +167,42 @@ with sync_playwright() as playwright:
     assert records['static']==0 and records['total']<=200, records
     assert abs(records['position']-5.9)<.001 and abs(records['percent']-5.9/30*100)<.001, records
     assert page.evaluate('player.state.scrubTime===null')
+    # Read counts, not merely mutation counts: immutable snapshots with
+    # only a preview position change must not revisit static controls.
+    static_reads=page.evaluate('''()=>{
+      const buttons=[row('a'),...root.querySelectorAll('.audio-player__settings button')];
+      const saved=buttons.map(node=>({node,get:node.getAttribute,has:node.hasAttribute}));
+      let reads=0;
+      const session=player.beginScrub();session.preview(5);
+      try{
+        for(const {node,get,has} of saved){
+          node.getAttribute=function(name){reads++;return get.call(this,name);};
+          node.hasAttribute=function(name){reads++;return has.call(this,name);};
+        }
+        for(let i=1;i<=100;i++)session.preview(5+i*.009);
+        return reads;
+      }finally{
+        for(const {node,get,has} of saved){node.getAttribute=get;node.hasAttribute=has;}
+        session.cancel();
+      }
+    }''')
+    assert static_reads==0, f'unnecessary static-control attribute reads: {static_reads}'
+    # Changes must still reach every affected control; settings are not
+    # cached forever, and selected-row transport changes remain observable.
+    assert page.evaluate('''()=>{
+      const shuffle=root.querySelector('button[aria-label="Shuffle"]');
+      const repeat=root.querySelector('button[aria-label^="Repeat:"]');
+      const mute=root.querySelector('.audio-player__volume-group button');
+      player.setShuffle(true);player.setRepeat('all');player.setMuted(true);player.setVolume(.4);
+      const updated=shuffle.getAttribute('aria-pressed')==='true'&&
+        repeat.getAttribute('data-active')==='true'&&repeat.getAttribute('aria-label')==='Repeat: All'&&
+        mute.getAttribute('aria-pressed')==='true'&&mute.title==='Unmute'&&
+        Number(root.querySelector('.audio-player__volume').value)===.4;
+      player.setShuffle(false);player.setRepeat('off');player.setMuted(false);
+      return updated&&shuffle.getAttribute('aria-pressed')==='false'&&
+        repeat.getAttribute('data-active')==='false'&&mute.getAttribute('aria-pressed')==='false';
+    }'''), 'static controls did not reflect changed state'
+    print('PASS: 100 previews perform no static-control attribute reads')
     # Metadata-only edits retain the existing graphic, but changed samples
     # really replace it. A metadata edit must still update its text and row.
     assert page.evaluate('''()=>{
