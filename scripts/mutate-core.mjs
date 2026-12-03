@@ -26,6 +26,7 @@ const mutants=[
   ['player.js','hide native failure on boundary navigation','if (id === null) { if(media.error)this.#emit();return false; }','if (id === null) return false;'],
   ['player.js','skip native failure reconciliation during public state publication','if(active && media.error) {','if(false) {'],
   ['player.js','publish a new error snapshot for duplicate native failures',"if(this.#error?.code!==reason.code || this.#status!=='error')this.#error=reason;",'this.#error=reason;'],
+  ['player.js','coalesce explicit retry with an already failed pending attempt','if (this.#pending && !media.error) return this.#pending.promise;','if (this.#pending) return this.#pending.promise;'],
   ['player.js','ignore an undelivered native failure on explicit retry',"if (this.#status === 'error' || media.error) this.#load(this.#selected);","if (this.#status === 'error') this.#load(this.#selected);"],
   ['player.js','prefer play rejection over native failure','const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);','const reason = error ?? (nativeError ? nativeFailure(nativeError.code) : nativeFailure(1));'],
   ['player.js','accept a resolved play on paused media','if (nativeError || error || this.#media.paused)','if (nativeError || error)'],

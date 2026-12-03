@@ -776,3 +776,35 @@ test('navigation at a playlist boundary reconciles a native failure without relo
   assert.equal(player.state.currentTrack.id,'a');
   player.destroy();
 });
+
+test('explicit play supersedes a pending attempt whose native resource has already failed',async()=>{
+  for(const outcome of ['resolve','reject']){
+    const {player,media}=setup();
+    media.ready();
+    const first=player.play();
+    assert.equal(player.play(),first);
+    const superseded=assert.rejects(first,{name:'AbortError'});
+    const loads=media.loads;
+    media.error={code:2};
+    const retry=player.play();
+    assert.notEqual(retry,first);
+    assert.equal(media.loads,loads+1);
+    assert.equal(media.error,null);
+    assert.equal(media.plays.length,2);
+    assert.equal(player.state.playPending,true);
+    assert.equal(player.play(),retry);
+    await superseded;
+    const before=player.state;
+    if(outcome==='resolve')media.plays[0].resolve();
+    else media.plays[0].reject(new DOMException('obsolete failure','NetworkError'));
+    await flush();
+    media.fire('error');
+    assert.equal(player.state,before);
+    media.ready();media.plays[1].resolve();
+    await retry;
+    assert.equal(player.state.status,'playing');
+    assert.equal(player.state.error,null);
+    assert.equal(player.state.playPending,false);
+    player.destroy();
+  }
+});

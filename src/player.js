@@ -346,9 +346,12 @@ export class AudioPlayer {
 
   /** @returns {Promise<void>} */
   #start() {
-    if (this.#pending) return this.#pending.promise;
-    this.#clearScrub();
     const media = this.#audio();
+    // Coalesce only while the resource is still viable. An explicit play
+    // after a native failure retries it even if the old error notification
+    // and its pending native play settlement have not yet been delivered.
+    if (this.#pending && !media.error) return this.#pending.promise;
+    this.#clearScrub();
     if (this.#status === 'error' || media.error) this.#load(this.#selected);
     this.#error = null; this.#intent = true;
     /** @type {()=>void} */ let resolve = () => {};
