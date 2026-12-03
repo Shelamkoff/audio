@@ -1,7 +1,31 @@
-:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-:root:has(#demo[data-theme="light"]) { color-scheme: light; }
-:root:has(#demo[data-theme="dark"]) { color-scheme: dark; }
-body { margin: 0; background: Canvas; color: CanvasText; }
+/* Use explicit demo colors: some native engines resolve Canvas/CanvasText
+   from the platform palette even when color-scheme is explicitly changed. */
+:root {
+  color-scheme: light; font-family: system-ui, sans-serif;
+  --demo-bg: #f5f6f8; --demo-text: #202329; --demo-control: #e8ebef;
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --demo-bg: #15171a; --demo-text: #f3f4f6; --demo-control: #292c32; }
+}
+:root:has(#demo[data-theme="light"]) {
+  color-scheme: light; --demo-bg: #f5f6f8; --demo-text: #202329; --demo-control: #e8ebef;
+}
+:root:has(#demo[data-theme="dark"]) {
+  color-scheme: dark; --demo-bg: #15171a; --demo-text: #f3f4f6; --demo-control: #292c32;
+}
+body { margin: 0; background: var(--demo-bg); color: var(--demo-text); }
+/* Scope standalone selector colors to the demo's theme control; do not
+   override the independent themes of the three player instances. */
+#theme {
+  --audio-bg: var(--demo-bg); --audio-text: var(--demo-text); --audio-surface: var(--demo-control);
+  --audio-select-active-bg: var(--audio-accent, var(--demo-text));
+  --audio-select-active-text: var(--audio-on-accent, var(--demo-bg));
+}
+@media (forced-colors: active) {
+  :root, :root:has(#demo[data-theme]) {
+    --demo-bg: Canvas; --demo-text: CanvasText; --demo-control: ButtonFace;
+  }
+}
 main { width: min(680px, calc(100% - 32px)); margin: 24px auto; }
 h1 { margin: 0 0 4px; font-size: 1.8rem; line-height: 1.2; }
 h2 { font-size: .95rem; font-weight: 650; margin: 16px 0 6px; }
@@ -12,7 +36,7 @@ p { line-height: 1.6; font-size: .9rem; margin: 0 0 8px; }
 .demo-files { margin-top: 24px; }
 .file-label { display: grid; gap: 8px; margin: 8px 0; }
 .file-label input { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; font: inherit; }
-.file-label input::file-selector-button { font: inherit; margin-inline-end: 8px; padding: 8px 12px; min-height: 40px; border: 0; border-radius: 6px; background: color-mix(in srgb, CanvasText 9%, Canvas); color: CanvasText; cursor: pointer; }
+.file-label input::file-selector-button { font: inherit; margin-inline-end: 8px; padding: 8px 12px; min-height: 40px; border: 0; border-radius: 6px; background: var(--demo-control); color: var(--demo-text); cursor: pointer; }
 #message:empty { display: none; }
 /* Host-scoped public tokens override the default palette for every view. */
 #demo[data-custom="true"] { --audio-accent: #006a60; --audio-on-accent: #fff; }

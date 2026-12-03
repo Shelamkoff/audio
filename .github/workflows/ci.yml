@@ -79,6 +79,8 @@ jobs:
           gst-launch-1.0 -q audiotestsrc num-buffers=20 ! audioconvert ! audioresample ! pulsesink device=audio_ci
       - run: npm run build:pages
         id: build_pages
+      - run: python test/browser/demo_theme.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/smoke.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/view.py
