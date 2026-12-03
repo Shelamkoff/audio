@@ -729,3 +729,50 @@ test('explicit pause still supersedes a pending play even when a native failure 
   media.plays[0].reject(new DOMException('late','AbortError'));await flush();
   player.destroy();
 });
+
+test('manual navigation does not carry playback intent from an already failed native resource',async()=>{
+  for(const mode of ['playing','pending','scrub']){
+    for(const direction of ['next','previous']){
+      const {player,media}=setup();
+      if(direction==='previous')player.select('b');
+      media.ready();
+      let pending;
+      if(mode==='pending')pending=assert.rejects(player.play(),{name:'AbortError'});
+      else await start(player,media);
+      const scrub=mode==='scrub'?player.beginScrub():null;
+      if(scrub)scrub.preview(25);
+      const plays=media.plays.length;
+      media.error={code:2};
+      const navigation=player[direction]();
+      // Assert before awaiting: an unwanted native play would never settle.
+      assert.equal(media.plays.length,plays,mode+' '+direction);
+      assert.equal(player.state.currentTrack.id,direction==='next'?'b':'a');
+      assert.equal(player.state.status,'loading');
+      assert.equal(player.state.error,null);
+      assert.equal(player.state.playPending,false);
+      assert.equal(player.state.scrubTime,null);
+      if(scrub){assert.equal(scrub.active,false);await scrub.commit();}
+      assert.equal(await navigation,true);
+      if(pending)await pending;
+      media.plays[0].resolve();await flush();
+      media.fire('error');
+      assert.equal(player.state.status,'loading');
+      assert.equal(media.paused,true);
+      player.destroy();
+    }
+  }
+});
+
+test('navigation at a playlist boundary reconciles a native failure without reloading',async()=>{
+  const {player,media}=setup();
+  media.ready();await start(player,media);
+  const loads=media.loads;
+  media.error={code:3};
+  assert.equal(await player.previous(),false);
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.error.code,'decode');
+  assert.equal(media.loads,loads);
+  assert.equal(media.plays.length,1);
+  assert.equal(player.state.currentTrack.id,'a');
+  player.destroy();
+});

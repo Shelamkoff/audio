@@ -457,9 +457,11 @@ export class AudioPlayer {
   }
   /** @param {1|-1} direction @returns {Promise<boolean>} */
   async #navigate(direction) {
-    this.#audio(); const id = this.#order.adjacent(this.#selected,direction,this.#repeat);
-    if (id === null) return false;
-    const resume = this.#scrub?.resume ?? this.#intent; this.#load(id);
+    const media=this.#audio(); const id = this.#order.adjacent(this.#selected,direction,this.#repeat);
+    if (id === null) { if(media.error)this.#emit();return false; }
+    // Navigation preserves intent only for a resource that has not failed.
+    // load() clears the native error, so inspect it before replacing src.
+    const resume = !media.error && (this.#scrub?.resume ?? this.#intent); this.#load(id);
     if (resume) await this.#start(); else this.#emit();
     return true;
   }
