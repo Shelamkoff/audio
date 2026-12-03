@@ -75,7 +75,12 @@ try:
               const cross=await loadAudioWaveform(other+'/cors.wav',{bins:4});
               window.httpPlayer=createAudioPlayer({playlist:new Playlist([{id:'http',src:'/voice.wav'}])});
               const go=document.createElement('button');go.id='http-play';go.textContent='Play HTTP';
-              go.addEventListener('click',()=>httpPlayer.play().catch(e=>{window.httpError=e.name;}));document.body.append(go);
+              go.addEventListener('click',()=>{
+                window.httpPlay=httpPlayer.play().then(
+                  ()=>({ok:true}),
+                  error=>({ok:false,name:error.name,message:error.message})
+                );
+              });document.body.append(go);
               return {same,cross};
             }''', other)
             # Keep the deliberately denied CORS request in a separate phase.
@@ -99,11 +104,16 @@ try:
                 assert len(peaks)==4 and all(abs(v-.25)<.001 for v in peaks), result
             page.wait_for_function("httpPlayer.state.status==='ready' && httpPlayer.state.seekable.length>0")
             page.locator('#http-play').click()
-            page.wait_for_function("httpPlayer.state.status==='playing'")
+            # Native playing can precede fulfillment of the play promise.
+            # Pausing while playPending is true intentionally rejects the
+            # pending command, and is not a network or decoder failure.
+            play_result = page.evaluate('window.httpPlay')
+            assert play_result == {'ok':True}, play_result
+            page.wait_for_function("httpPlayer.state.status==='playing' && !httpPlayer.state.playPending && httpPlayer.state.currentTime>.05")
             page.evaluate('httpPlayer.pause();httpPlayer.seek(2)')
-            page.wait_for_function('Math.abs(httpPlayer.state.currentTime-2)<.3')
+            page.wait_for_function("!httpPlayer.state.seeking && Math.abs(httpPlayer.state.currentTime-2)<.3 && !httpPlayer.state.error")
+            assert page.evaluate("httpPlayer.state.status==='paused' && !httpPlayer.state.playPending")
             page.evaluate('httpPlayer.destroy()')
-            assert not page.evaluate('window.httpError'), errors
             page.goto(base + '/demo/')
             page.wait_for_function("document.querySelector('#compact [data-timeline=waveform]')")
             assert not errors, errors
