@@ -1072,3 +1072,53 @@ test('retry of an ended recording keeps its pending playback separate from pause
     assert.equal(player.state.playPending,false);
   }finally{player.destroy();}
 });
+
+test('native seek setter failures publish the actual position and invalidate obsolete scrub state',async()=>{
+  for(const changed of [false,true]){
+    const {player,media}=setup();
+    try{
+      media.ready();await start(player,media);
+      const session=player.beginScrub();session.preview(25);
+      let actual=media.currentTime;
+      const error=new DOMException('Native seek failed','InvalidStateError');
+      Object.defineProperty(media,'currentTime',{get:()=>actual,set:value=>{if(changed)actual=value;throw error;}});
+      const observed=[];player.subscribe(state=>observed.push(state));
+      assert.throws(()=>player.seek(10),value=>value===error);
+      assert.equal(session.active,false);
+      assert.equal(player.state.scrubTime,null);
+      assert.equal(player.state.currentTime,changed?10:0);
+      assert.equal(player.state.status,'paused');
+      assert.equal(player.state.playPending,false);
+      assert.equal(media.plays.length,1);
+      assert.equal(observed.length,1);
+      await session.commit();await session.cancel();
+      assert.equal(player.state,observed[0]);
+    }finally{player.destroy();}
+  }
+});
+
+test('native stop seek failure still publishes canceled play and paused state',async()=>{
+  for(const pending of [false,true]){
+    const {player,media}=setup();
+    try{
+      media.ready();
+      const request=player.play();
+      const result=request.then(()=>null,error=>error.name);
+      if(!pending){media.plays[0].resolve();await result;}
+      media.currentTime=17;media.fire('timeupdate');
+      const error=new DOMException('Native stop seek failed','InvalidStateError');
+      Object.defineProperty(media,'currentTime',{get:()=>17,set:()=>{throw error;}});
+      assert.throws(()=>player.stop(),value=>value===error);
+      assert.equal(player.state.status,'paused');
+      assert.equal(player.state.currentTime,17);
+      assert.equal(player.state.playPending,false);
+      assert.equal(player.state.scrubTime,null);
+      assert.equal(media.paused,true);
+      if(pending){
+        assert.equal(await result,'AbortError');
+        media.plays[0].resolve();await flush();
+        assert.equal(player.state.status,'paused');
+      }
+    }finally{player.destroy();}
+  }
+});

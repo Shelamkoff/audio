@@ -417,9 +417,15 @@ export class AudioPlayer {
   stop() {
     const media = this.#audio(); if (this.#selected === null) return;
     this.#cancel(); media.pause();
-    if (this.#status !== 'error' && !media.error && media.seekable.length > 0) { media.currentTime = media.seekable.start(0); this.#status = 'paused'; }
-    else this.#load(this.#selected);
-    this.#emit();
+    try {
+      if (this.#status !== 'error' && !media.error && media.seekable.length > 0) {
+        // Cancellation and pause have already happened even if the native
+        // position setter fails. Do not retain loading/playing on failure.
+        if(this.#status!=='ended')this.#status='paused';
+        media.currentTime = media.seekable.start(0);
+        this.#status = 'paused';
+      } else this.#load(this.#selected);
+    } finally { this.#emit(); }
   }
   /** @param {number} seconds @param {TimeRanges} [available] @returns {number} */
   #seekTarget(seconds,available) {
@@ -445,8 +451,10 @@ export class AudioPlayer {
   seek(seconds) {
     const media=this.#audio(), target=this.#seekTarget(seconds);
     this.#clearScrub();
-    media.currentTime=target;
-    this.#emit();
+    // The native setter can reject. Publish the actual position and the
+    // invalidated session regardless, without masking the native error.
+    try { media.currentTime=target; }
+    finally { this.#emit(); }
   }
   /**
    * Start an exclusive preview transaction; actual media time is untouched
