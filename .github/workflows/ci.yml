@@ -58,8 +58,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.57.0
       - run: python -m playwright install --with-deps "$AUDIO_BROWSER"
-      - name: Configure a virtual audio output for Firefox
-        if: matrix.browser == 'firefox'
+      - name: Configure a virtual audio output for native media engines
+        if: matrix.browser != 'chromium'
         run: |
           sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
           if ! pactl info >/dev/null 2>&1; then
@@ -67,7 +67,16 @@ jobs:
           fi
           pactl load-module module-null-sink sink_name=audio_ci
           pactl set-default-sink audio_ci
+          test "$(pactl get-default-sink)" = audio_ci
           pactl info
+          pactl list short sinks
+      - name: Inspect WebKit audio backend
+        if: matrix.browser == 'webkit'
+        run: |
+          sudo apt-get install -y --no-install-recommends gstreamer1.0-tools gstreamer1.0-pulseaudio
+          gst-inspect-1.0 --version
+          gst-inspect-1.0 pulsesink
+          gst-launch-1.0 -q audiotestsrc num-buffers=20 ! audioconvert ! audioresample ! pulsesink device=audio_ci
       - run: npm run build:pages
         id: build_pages
       - run: python test/browser/smoke.py
