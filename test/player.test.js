@@ -952,3 +952,74 @@ test('publishing a native pause preserves pending play and natural-end semantics
     assert.equal(player.state.status,'playing');
   }finally{player.destroy();}
 });
+
+test('metadata readiness is reflected by a public snapshot before its native notification',async()=>{
+  const {player,media}=setup();
+  try{
+    assert.equal(player.state.status,'loading');
+    media.duration=90;media.seekable=ranges([0,90]);media.readyState=1;
+    player.setVolume(.5);
+    assert.equal(player.state.status,'ready');
+    assert.equal(player.state.duration,90);
+    assert.equal(player.state.playPending,false);
+    assert.equal(player.state.buffering,false);
+    assert.equal(media.plays.length,0);
+    const ready=player.state;
+    media.fire('loadedmetadata');assert.equal(player.state,ready);
+    player.select('b');
+    assert.equal(player.state.status,'loading');
+    media.duration=45;media.readyState=1;media.seekable=ranges([0,45]);
+    player.pause();
+    assert.equal(player.state.status,'paused');
+    assert.equal(player.state.duration,45);
+    media.fire('loadedmetadata');assert.equal(player.state.status,'paused');
+  }finally{player.destroy();}
+});
+
+test('queued playing and native play settlement cannot clear a current buffering interruption',async()=>{
+  const {player,media}=setup();
+  try{
+    media.ready();
+    const pending=player.play();
+    const result=pending.then(()=>null,error=>error.name);
+    media.readyState=2;media.fire('waiting');
+    assert.equal(player.state.buffering,true);
+    media.fire('playing');
+    assert.equal(player.state.status,'playing');
+    assert.equal(player.state.buffering,true);
+    media.plays[0].resolve();assert.equal(await result,null);
+    assert.equal(player.state.playPending,false);
+    assert.equal(player.state.buffering,true);
+    const stalled=player.state;
+    media.fire('canplay');assert.equal(player.state,stalled);
+    media.readyState=3;
+    player.setMuted(true);
+    assert.equal(player.state.buffering,false);
+    assert.equal(player.state.status,'playing');
+    const recovered=player.state;
+    media.fire('canplay');assert.equal(player.state,recovered);
+    media.fire('waiting');assert.equal(player.state,recovered);
+    media.readyState=2;media.fire('waiting');
+    assert.equal(player.state.buffering,true);
+    media.readyState=4;media.fire('progress');
+    assert.equal(player.state.buffering,false);
+  }finally{player.destroy();}
+});
+
+test('buffering clears at native completion without consuming natural traversal intent',async()=>{
+  const {player,media}=setup();
+  try{
+    media.ready();await start(player,media);
+    media.readyState=2;media.fire('waiting');
+    assert.equal(player.state.buffering,true);
+    media.ended=true;media.paused=true;media.currentTime=media.duration;
+    player.setVolume(.5);
+    assert.equal(player.state.buffering,false);
+    assert.equal(player.state.currentTrack.id,'a');
+    media.fire('ended');
+    assert.equal(player.state.currentTrack.id,'b');
+    assert.equal(media.plays.length,2);
+    media.plays[1].resolve();await flush();
+    assert.equal(player.state.status,'playing');
+  }finally{player.destroy();}
+});

@@ -244,7 +244,14 @@ export class AudioPlayer {
       this.#status='error';
       if(pending){pending.reaction.settle=null;pending.reject(asException(reason));}
     }
-    if(active)this.#reconcilePause(media);
+    if(active){
+      this.#reconcilePause(media);
+      // Readiness and recovery can precede their queued notifications.
+      // Keep buffering until the resource actually becomes ready, pauses,
+      // ends, or loses playback intent. Metadata alone does not mean play.
+      if(this.#status==='loading' && media.readyState>=1)this.#status='ready';
+      if(this.#buffering && (!this.#intent||media.paused||media.ended||media.readyState>=3))this.#buffering=false;
+    }
     const nativeSeekable=active?media.seekable:null;
     // A native range can change before its progress/metadata notification
     // arrives. Every published snapshot must agree with the current range.
@@ -394,7 +401,7 @@ export class AudioPlayer {
       this.#intent = false; this.#buffering = false; this.#error = reason;
       this.#status = nativeError || reason.code === 'unsupported' ? 'error' : this.#media.readyState >= 1 ? 'paused' : 'loading';
       attempt.reject(asException(reason));
-    } else { this.#status = 'playing'; this.#buffering = false; attempt.resolve(); }
+    } else { this.#status = 'playing'; attempt.resolve(); }
     this.#emit();
   }
 
@@ -550,11 +557,9 @@ export class AudioPlayer {
         void this.#start().catch(()=>{}); return;
       }
     } else if (type==='playing' && this.#intent && !media.paused && !media.ended) {
-      this.#status='playing'; this.#buffering=false;
-    } else if (type==='waiting' && this.#intent && !media.paused && media.readyState<3) this.#buffering=true;
-    else if (type==='canplay' && media.readyState>=3) this.#buffering=false;
+      this.#status='playing';
+    } else if (type==='waiting' && this.#intent) this.#buffering=true;
     if (this.#status==='ended' && !this.#intent && !media.ended && (type==='seeked' || type==='timeupdate')) this.#status='paused';
-    if (this.#status==='loading' && media.readyState>=1) this.#status='ready';
     this.#emit();
   }
 
