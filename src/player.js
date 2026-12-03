@@ -327,7 +327,7 @@ export class AudioPlayer {
     if (this.#pending) return this.#pending.promise;
     this.#clearScrub();
     const media = this.#audio();
-    if (this.#status === 'error') this.#load(this.#selected);
+    if (this.#status === 'error' || media.error) this.#load(this.#selected);
     this.#error = null; this.#intent = true;
     /** @type {()=>void} */ let resolve = () => {};
     /** @type {(reason:unknown)=>void} */ let reject = () => {};
@@ -473,14 +473,21 @@ export class AudioPlayer {
       if (type === 'volumechange' || type === 'ratechange') this.#emit();
       return;
     }
+    // The current native error is authoritative, regardless of which
+    // queued event exposed it first. In particular, never advance or
+    // repeat a failed resource on an ended event preceding its error event.
+    if (media.error) {
+      const pending=this.#pending; this.#pending=null; this.#clearScrub(); this.#intent=false; this.#buffering=false;
+      const reason=nativeFailure(media.error.code);
+      if(this.#error?.code!==reason.code || this.#status!=='error')this.#error=reason;
+      this.#status='error'; pending?.reject(asException(reason));
+      this.#emit();return;
+    }
     if(this.#scrub) {
-      if(media.seekable.length===0 || media.error)this.#clearScrub();
+      if(media.seekable.length===0)this.#clearScrub();
       else this.#scrub.time=this.#seekTarget(this.#scrub.time);
     }
-    if (type === 'error' && media.error) {
-      const pending=this.#pending; this.#pending=null; this.#clearScrub(); this.#intent=false; this.#buffering=false;
-      this.#error=nativeFailure(media.error.code); this.#status='error'; pending?.reject(asException(this.#error));
-    } else if (type === 'ended' && media.ended && media.paused && this.#intent) {
+    if (type === 'ended' && media.ended && media.paused && this.#intent) {
       const next=this.#order.afterEnd(this.#selected,this.#repeat);
       this.#cancel(); this.#status='ended';
       if (next !== null) {

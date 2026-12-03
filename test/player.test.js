@@ -577,3 +577,77 @@ test('contradictory zero duration does not invent an end or block scrub resumpti
   assert.equal(player.state.currentTime,12);
   player.destroy();
 });
+
+test('native error has priority over an ended event before the error event is delivered', async () => {
+  for(const repeat of ['off','one','all']){
+    const {player,media}=setup(list('a','b'),{repeat});
+    media.ready();await start(player,media);
+    const loads=media.loads;
+    media.currentTime=120;media.error={code:2};
+    media.end(); // Native error already exists, but its event is still queued.
+    assert.equal(player.state.currentTrack.id,'a');
+    assert.equal(player.state.status,'error');
+    assert.equal(player.state.error.code,'network');
+    assert.equal(player.state.playPending,false);
+    assert.equal(player.state.buffering,false);
+    assert.equal(media.plays.length,1);
+    assert.equal(media.loads,loads);
+    const snapshot=player.state;
+    const notifications=[];
+    player.subscribe(state=>notifications.push(state));
+    media.fire('error');media.fire('ended');media.fire('timeupdate');
+    assert.equal(player.state,snapshot);
+    assert.equal(notifications.length,0);
+    // A changed native error is observable, without reviving playback.
+    media.error={code:3};media.fire('progress');
+    assert.equal(player.state.error.code,'decode');
+    assert.equal(notifications.length,1);
+    const retry=player.play();
+    assert.equal(media.loads,loads+1);
+    media.ready();media.plays.at(-1).resolve();await retry;
+    assert.equal(player.state.status,'playing');
+    assert.equal(player.state.error,null);
+    player.destroy();
+  }
+});
+
+test('native error discovered on a non-error event rejects pending play once and invalidates scrub', async () => {
+  const {player,media}=setup();
+  media.ready();
+  const pending=player.play();
+  media.error={code:3};media.fire('progress');
+  await assert.rejects(pending,{name:'EncodingError'});
+  const failed=player.state;
+  media.plays[0].resolve();await flush();
+  media.fire('error');
+  assert.equal(player.state,failed);
+  assert.equal(player.state.playPending,false);
+  const retry=player.play();media.ready();media.plays.at(-1).resolve();await retry;
+  const scrub=player.beginScrub();scrub.preview(10);
+  const plays=media.plays.length;
+  media.error={code:2};media.fire('durationchange');
+  assert.equal(scrub.active,false);
+  assert.equal(player.state.scrubTime,null);
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.error.code,'network');
+  await scrub.commit();await scrub.cancel();
+  assert.equal(media.plays.length,plays);
+  assert.equal(media.currentTime,0);
+  player.destroy();
+});
+
+test('explicit play retries an already failed native resource before its error event', async () => {
+  const {player,media}=setup();
+  media.ready();
+  const loads=media.loads;
+  media.error={code:2};
+  const retry=player.play();
+  assert.equal(media.loads,loads+1);
+  assert.equal(media.error,null);
+  assert.equal(player.state.playPending,true);
+  media.fire('error'); // Stale notification from the replaced resource.
+  media.ready();media.plays.at(-1).resolve();await retry;
+  assert.equal(player.state.status,'playing');
+  assert.equal(player.state.error,null);
+  player.destroy();
+});
