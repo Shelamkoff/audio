@@ -58,6 +58,7 @@ const mutants=[
   ['waveform-loader.js','ignore decoded duration limit','audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>maxSamples'],
   ['waveform-loader.js','ignore channel count in decoded sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length>maxSamples'],
   ['waveform-loader.js','reject the inclusive sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>=maxSamples'],
+  ['waveform-loader.js','allocate a stale analysis job after synchronous abort side effects',"if(latest.currentTrack?.id!==track.id||latest.currentSource!==source||latest.currentTrack.waveform!==undefined)return;",''],
   ['waveform-loader.js','abort completed provider jobs','if(!old.settled)controller?.abort();','controller?.abort();'],
   ['waveform-loader.js','publish stale provider result after normalization','const peaks=normalizeWaveform(waveform);\n        if (!isCurrent(current)) return;','const peaks=normalizeWaveform(waveform);'],
   ['waveform-loader.js','trust overridable Blob size','size=sizeGetter.call(source);','size=source.size;'],

@@ -163,7 +163,12 @@ export function bindAudioWaveforms(player, options) {
     if (!track || source===null || track.waveform!==undefined) { cancel(); return; }
     if (job?.track.id===track.id && job.source===source) return;
     cancel();
-    if(disposed)return;
+    // Abort listeners run synchronously and may select another resource,
+    // supply peaks or destroy the player. Re-read the authoritative state
+    // before scheduling work, rather than installing a stale candidate.
+    const latest=player.state;
+    if(disposed||latest.status==='destroyed')return;
+    if(latest.currentTrack?.id!==track.id||latest.currentSource!==source||latest.currentTrack.waveform!==undefined)return;
     const controller=new AbortController();
     /** @type {Job} */ const current={track,source,controller,settled:false,callbacks:null};job=current;
     current.callbacks={

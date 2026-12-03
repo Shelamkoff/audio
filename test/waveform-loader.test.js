@@ -181,3 +181,59 @@ test('synchronous disposal from a provider abort listener prevents replacement w
     assert.equal(player.state.currentTrack.waveform,undefined);
   }finally{dispose();player.destroy();}
 });
+
+test('provider abort listener may supersede the replacement with another selection', async()=>{
+  const {player}=setup([track('a'),track('b'),track('c')]);
+  const jobs=[];
+  const NativeAbort=globalThis.AbortController;
+  let allocations=0;
+  globalThis.AbortController=class extends NativeAbort{constructor(){super();allocations++;}};
+  const dispose=bindAudioWaveforms(player,{load:(t,signal)=>{
+    const job=defer();jobs.push({...job,id:t.id,signal});
+    if(t.id==='a')signal.addEventListener('abort',()=>player.select('c'),{once:true});
+    return job.promise;
+  }});
+  try{
+    await tick();player.select('b');await tick();
+    assert.deepEqual(jobs.map(j=>j.id),['a','c']);
+    assert.equal(allocations,2,'a superseded replacement must not allocate a job');
+    assert.equal(jobs[0].signal.aborted,true);
+    assert.equal(jobs[1].signal.aborted,false);
+    jobs[0].resolve([.1]);jobs[1].resolve([.8]);await tick();
+    assert.equal(player.state.currentTrack.id,'c');
+    assert.deepEqual(player.state.currentTrack.waveform,[.8]);
+  }finally{globalThis.AbortController=NativeAbort;dispose();player.destroy();}
+});
+
+test('abort callback can supply peaks or change the selected source before new work starts',async()=>{
+  for(const mode of ['peaks','source','destroy']){
+    const {player}=setup();
+    const calls=[];const first=defer();
+    const dispose=bindAudioWaveforms(player,{load:(t,signal,source)=>{
+      calls.push([t.id,source]);
+      if(t.id==='a'){
+        signal.addEventListener('abort',()=>{
+          if(mode==='destroy')player.destroy();
+          else player.setPlaylist(player.state.playlist.withUpdatedTrack(track('b',
+            mode==='peaks'?{waveform:[.7]}:{src:'/new-b.wav'})));
+        },{once:true});
+        return first.promise;
+      }
+      return [.9];
+    }});
+    try{
+      await tick();player.select('b');await tick();
+      if(mode==='destroy'){
+        assert.equal(player.state.status,'destroyed');
+        assert.equal(calls.length,1);
+      }else if(mode==='peaks'){
+        assert.equal(calls.length,1);
+        assert.deepEqual(player.state.currentTrack.waveform,[.7]);
+      }else{
+        assert.deepEqual(calls,[['a','https://example.test/a.wav'],['b','https://example.test/new-b.wav']]);
+        assert.deepEqual(player.state.currentTrack.waveform,[.9]);
+      }
+      first.resolve([.1]);await tick();
+    }finally{dispose();player.destroy();}
+  }
+});
