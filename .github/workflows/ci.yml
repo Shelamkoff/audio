@@ -69,27 +69,40 @@ jobs:
           pactl set-default-sink audio_ci
           pactl info
       - run: npm run build:pages
+        id: build_pages
       - run: python test/browser/smoke.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/view.py
+        id: view_test
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - name: Diagnose native media reload after a WebKit integration failure
-        if: failure() && matrix.browser == 'webkit'
+        if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' }}
         run: python test/browser/diagnose_native_reload.py
       - run: python test/browser/view_lifecycle.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/integration_contract.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/scrub.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/choice.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/choice_style.py
-        if: matrix.browser == 'chromium'
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: python test/browser/choice_scroll.py
-        if: matrix.browser == 'chromium'
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: python test/browser/choice_scale.py
-        if: matrix.browser == 'chromium'
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: python test/browser/choice_lifecycle.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/choice_visibility.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/waveform.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/loader.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/pages_network.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python scripts/mutate-dom.py
-        if: matrix.browser == 'chromium'
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: python test/browser/resource_lifetime.py
-        if: matrix.browser == 'chromium'
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
