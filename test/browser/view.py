@@ -27,6 +27,29 @@ with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     page.set_content('<main id="first"><p id="keep">Host content</p></main><main id="second"></main>')
     page.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
     page.evaluate(r'''async ({files}) => {
+      // Observe the actual native audio element without replacing its media
+      // state or event semantics. Keep a bounded trace for failure reports.
+      const nativeCreate=document.createElement.bind(document);
+      const time=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+      window.mediaTrace=[];window.seekWrites=[];
+      window.nativeSnapshot=()=>{const m=window.observedMedia;if(!m)return null;
+        return {time:m.currentTime,duration:m.duration,paused:m.paused,ended:m.ended,seeking:m.seeking,
+          readyState:m.readyState,networkState:m.networkState,error:m.error?.code,
+          seekable:Array.from({length:m.seekable.length},(_,i)=>[m.seekable.start(i),m.seekable.end(i)]),
+          buffered:Array.from({length:m.buffered.length},(_,i)=>[m.buffered.start(i),m.buffered.end(i)])};};
+      Object.defineProperty(HTMLMediaElement.prototype,'currentTime',{...time,set(value){
+        if(this===window.observedMedia)seekWrites.push(value);return time.set.call(this,value);
+      }});
+      document.createElement=function(tag,...args){
+        const node=nativeCreate(tag,...args);
+        if(tag==='audio'&&!window.observedMedia){
+          window.observedMedia=node;
+          for(const event of ['loadstart','loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','seeking','seeked','emptied']){
+            node.addEventListener(event,()=>{mediaTrace.push({event,...nativeSnapshot()});if(mediaTrace.length>40)mediaTrace.shift();});
+          }
+        }
+        return node;
+      };
       const urls = {};
       for (const [name, source] of Object.entries(files)) {
         const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
@@ -59,6 +82,7 @@ with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     page.evaluate("window.row=document.querySelector('#first .audio-player__track')")
     page.wait_for_function('player.state.currentTime > .4')
     assert page.evaluate("row===document.querySelector('#first .audio-player__track')")
+    page.evaluate('mediaTrace.length=0;window.beforeSwitch=nativeSnapshot()')
     first.get_by_role('button', name='Next track').click()
     page.wait_for_function("player.state.currentTrack.id==='b' && player.state.status==='playing'")
     assert first.locator('[aria-current=true] .audio-player__track-title').inner_text() == 'Second track'
@@ -75,7 +99,8 @@ with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     except PlaywrightTimeoutError as error:
         diagnostics = page.evaluate("""() => {
           const {status,currentTime,duration,seekable,buffered,error}=player.state;
-          return {status,currentTime,duration,seekable,buffered,error};
+          return {status,currentTime,duration,seekable,buffered,error,
+            before:window.beforeSwitch,native:nativeSnapshot(),events:mediaTrace};
         }""")
         raise AssertionError(f'Second track did not expose the expected seekable range: {diagnostics}') from error
     first.get_by_role('button', name='Pause', exact=True).click()

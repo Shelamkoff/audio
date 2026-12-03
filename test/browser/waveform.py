@@ -4,7 +4,7 @@ import io
 import wave
 import re
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 from launch import launch_browser
 from choice_helpers import choose_theme
 
@@ -25,6 +25,29 @@ with sync_playwright() as playwright:
     page.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
     page.add_style_tag(content=(root / 'demo' / 'demo.css').read_text())
     page.evaluate(r'''async ({files, demo}) => {
+      // Observe the actual native audio element without replacing its media
+      // state or event semantics. Keep a bounded trace for failure reports.
+      const nativeCreate=document.createElement.bind(document);
+      const time=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+      window.mediaTrace=[];window.seekWrites=[];
+      window.nativeSnapshot=()=>{const m=window.observedMedia;if(!m)return null;
+        return {time:m.currentTime,duration:m.duration,paused:m.paused,ended:m.ended,seeking:m.seeking,
+          readyState:m.readyState,networkState:m.networkState,error:m.error?.code,
+          seekable:Array.from({length:m.seekable.length},(_,i)=>[m.seekable.start(i),m.seekable.end(i)]),
+          buffered:Array.from({length:m.buffered.length},(_,i)=>[m.buffered.start(i),m.buffered.end(i)])};};
+      Object.defineProperty(HTMLMediaElement.prototype,'currentTime',{...time,set(value){
+        if(this===window.observedMedia)seekWrites.push(value);return time.set.call(this,value);
+      }});
+      document.createElement=function(tag,...args){
+        const node=nativeCreate(tag,...args);
+        if(tag==='audio'&&!window.observedMedia){
+          window.observedMedia=node;
+          for(const event of ['loadstart','loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','seeking','seeked','emptied']){
+            node.addEventListener(event,()=>{mediaTrace.push({event,...nativeSnapshot()});if(mediaTrace.length>40)mediaTrace.shift();});
+          }
+        }
+        return node;
+      };
       const urls = {};
       for (const [name, source] of Object.entries(files)) {
         const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
@@ -55,8 +78,10 @@ with sync_playwright() as playwright:
     compact.get_by_role('button', name='More controls').click()
     seek = compact.get_by_role('slider', name='Seek')
     seek.focus()
+    page.evaluate('seekWrites.length=0;mediaTrace.length=0')
     page.keyboard.press('End')
     page.wait_for_function('player.state.currentTime > 11.8')
+    assert page.evaluate('seekWrites.length===1 && seekWrites[0]===12'), page.evaluate('seekWrites')
     page.wait_for_function("!player.state.seeking || player.state.status==='error'")
     if page.evaluate("player.state.status==='error'"):
         # The independent scrub.py test reproduces this exact-end decoder
@@ -70,8 +95,22 @@ with sync_playwright() as playwright:
         page.evaluate('player.seek(7)')
         page.wait_for_function('!player.state.seeking && Math.abs(player.state.currentTime-7)<.2')
     seek.focus()
+    before_home=page.evaluate("""()=>({state:player.state,native:nativeSnapshot(),
+      focus:document.activeElement?.className,disabled:document.querySelector('#compact .audio-player__seek').disabled})""")
+    page.evaluate('seekWrites.length=0')
     page.keyboard.press('Home')
-    page.wait_for_function('!player.state.seeking && player.state.currentTime < .2 && !player.state.error')
+    try:
+        page.wait_for_function('!player.state.seeking && player.state.currentTime < .2 && !player.state.error',timeout=5000)
+    except PlaywrightTimeoutError as error:
+        diagnostics=page.evaluate("""()=>({state:player.state,native:nativeSnapshot(),writes:seekWrites,events:mediaTrace,
+          focus:document.activeElement?.className,disabled:document.querySelector('#compact .audio-player__seek').disabled})""")
+        # Remove playlist/waveform arrays from the report; native diagnostics
+        # and the selected occurrence are sufficient.
+        for snapshot in (before_home,diagnostics):
+            snapshot['state'].pop('playlist',None)
+            snapshot['state'].pop('currentTrack',None)
+        raise AssertionError(f'Home did not settle: before={before_home}; after={diagnostics}') from error
+    assert page.evaluate('seekWrites.length===1 && seekWrites[0]===0'), page.evaluate('seekWrites')
     seek.locator('..').click(position={'x':seek.bounding_box()['width']*.75,'y':seek.bounding_box()['height']/2})
     page.wait_for_function('Math.abs(player.state.currentTime-9)<.6')
     page.evaluate("player.seek(5); window.bar=document.querySelector('#compact .audio-player__waveform > svg rect')")
