@@ -133,3 +133,55 @@ test('out-of-range and missing queries do not read inherited array properties', 
     delete Array.prototype['-1'];
   }
 });
+
+test('updating the same canonical record is an allocation-free no-op', () => {
+  const p = new Playlist([track('a'), track('b')]);
+  assert.equal(p.withUpdatedTrack(p.get('a')), p);
+  assert.equal(p.withUpdatedTrack(p.get('b')), p);
+  // A distinct record, even with equal fields, remains an explicit edit.
+  const next = p.withUpdatedTrack({ ...p.get('a') });
+  assert.notEqual(next, p);
+  assert.notEqual(next.get('a'), p.get('a'));
+  assert.equal(next.get('b'), p.get('b'));
+});
+
+test('metadata edits preserve the immutable ID index without rebuilding it', () => {
+  const original = new Playlist(Array.from({ length: 10000 }, (_, i) => track(String(i))));
+  const set = Map.prototype.set;
+  let indexWrites = 0;
+  let updated;
+  try {
+    Map.prototype.set = function (...args) {
+      indexWrites++;
+      return set.apply(this, args);
+    };
+    updated = original.withUpdatedTrack({ ...original.get('5000'), title: 'Updated', waveform: [.1, .7] });
+  } finally {
+    Map.prototype.set = set;
+  }
+  assert.equal(indexWrites, 0);
+  assert.equal(updated.length, original.length);
+  assert.equal(updated.indexOf('5000'), 5000);
+  assert.equal(updated.get('5000').title, 'Updated');
+  assert.equal(original.get('5000').title, undefined);
+  assert.notEqual(updated.tracks, original.tracks);
+  assert.ok(Object.isFrozen(updated) && Object.isFrozen(updated.tracks));
+  assert.throws(() => { updated.tracks[0] = track('bad'); }, TypeError);
+  for (let i = 0; i < original.length; i++) {
+    assert.equal(updated.indexOf(String(i)), i);
+    if (i !== 5000) assert.equal(updated.at(i), original.at(i));
+  }
+  // Structural edits must create an independent index, including when
+  // both branches originated from the shared-index metadata edit.
+  const moved = updated.withMovedTrack('5000', 0);
+  const removed = original.withoutTrack('5000');
+  const inserted = updated.withInsertedTrack(1, track('new'));
+  assert.equal(moved.indexOf('5000'), 0);
+  assert.equal(removed.indexOf('5000'), -1);
+  assert.equal(removed.indexOf('5001'), 5000);
+  assert.equal(inserted.indexOf('new'), 1);
+  assert.equal(inserted.indexOf('5000'), 5001);
+  assert.equal(original.indexOf('5000'), 5000);
+  assert.equal(updated.indexOf('5000'), 5000);
+  assert.equal(updated.indexOf('new'), -1);
+});

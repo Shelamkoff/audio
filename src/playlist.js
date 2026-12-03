@@ -175,8 +175,16 @@ export class Playlist {
   withUpdatedTrack(track) {
     const normalized = createTrack(track);
     const index = this.#requireIndex(normalized.id);
+    if (this.#tracks[index] === normalized) return this;
     const copy = [...this.#tracks];
     copy[index] = normalized;
-    return new Playlist(copy);
+    // The occurrence IDs and their positions are unchanged. The private
+    // index is never mutated after construction, so snapshots can share it.
+    // Allocate an ordinary branded instance without exposing a trusted
+    // constructor path or copying/validating every unaffected track again.
+    const next = new Playlist();
+    next.#tracks = Object.freeze(copy);
+    next.#index = this.#index;
+    return next;
   }
 }
