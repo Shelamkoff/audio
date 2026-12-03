@@ -1093,7 +1093,10 @@ test('native seek setter failures publish the actual position and invalidate obs
       assert.equal(observed.length,1);
       await session.commit();await session.cancel();
       assert.equal(player.state,observed[0]);
-    }finally{player.destroy();}
+    }finally{
+      Object.defineProperty(media,'currentTime',{value:0,writable:true,configurable:true,enumerable:true});
+      player.destroy();
+    }
   }
 });
 
@@ -1119,6 +1122,9 @@ test('native stop seek failure still publishes canceled play and paused state',a
         media.plays[0].resolve();await flush();
         assert.equal(player.state.status,'paused');
       }
-    }finally{player.destroy();}
+    }finally{
+      Object.defineProperty(media,'currentTime',{value:0,writable:true,configurable:true,enumerable:true});
+      player.destroy();
+    }
   }
 });
