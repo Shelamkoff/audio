@@ -58,6 +58,7 @@ const mutants=[
   ['waveform-loader.js','wait for a noncooperative fetch after abort','await abortable(fetch(url, { credentials:\'same-origin\', ...(signal ? {signal} : {}) }),signal,discardResponse)','await fetch(url, { credentials:\'same-origin\', ...(signal ? {signal} : {}) })'],
   ['waveform-loader.js','leak a late response body','if(resolve)resolve(value);else discard?.(value);','if(resolve)resolve(value);'],
   ['waveform-loader.js','validate a response before observing queued cancellation','if(signal?.aborted){discardResponse(response);signal.throwIfAborted();}',''],
+  ['waveform-loader.js','let queued native rejection mask the caller abort reason','signal?.throwIfAborted();throw error;','throw error;'],
   ['waveform-loader.js','accept partial HTTP response','response.status !== 200 || !body','!body'],
   ['waveform-loader.js','ignore declared content length',"Number(response.headers.get('content-length')) > maxBytes","false"],
   ['waveform-loader.js','drop byte offset during response collection','buffer.set(value,length);','buffer.set(value,0);'],

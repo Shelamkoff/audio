@@ -242,3 +242,41 @@ test('abort callback can supply peaks or change the selected source before new w
     }finally{dispose();player.destroy();}
   }
 });
+
+test('queued fetch, Blob read and decode failures preserve the authoritative abort reason',async()=>{
+  for(const stage of ['fetch','blob','decode']){
+    for(const cancel of [true,false]){
+      const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
+      const previousRead=Blob.prototype.arrayBuffer;
+      const operation=defer(),started=defer();
+      const native=()=>{started.resolve();return operation.promise;};
+      const abort=new AbortController();
+      const nativeError=new TypeError('native '+stage+' failed');
+      const reason=new Error('caller canceled '+stage);
+      try{
+        globalThis.fetch=stage==='fetch'?native:async()=>{throw Error('unexpected fetch');};
+        Blob.prototype.arrayBuffer=stage==='blob'?native:previousRead;
+        globalThis.OfflineAudioContext=class{
+          decodeAudioData(){
+            assert.equal(stage,'decode');
+            return native();
+          }
+        };
+        const pending=loadAudioWaveform(stage==='fetch'?'https://example.test/voice.wav':new Blob(['encoded']),{signal:abort.signal});
+        const rejected=assert.rejects(pending,error=>error===(cancel?reason:nativeError),stage+' cancellation='+cancel);
+        await started.promise;
+        // The native rejection wins the wrapper's first reaction, but the
+        // signal becomes aborted before the public async continuation.
+        operation.reject(nativeError);
+        if(cancel)queueMicrotask(()=>abort.abort(reason));
+        await rejected;
+        assert.equal(abort.signal.aborted,cancel);
+      }finally{
+        globalThis.fetch=previousFetch;
+        Blob.prototype.arrayBuffer=previousRead;
+        if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;
+        else globalThis.OfflineAudioContext=previousDecoder;
+      }
+    }
+  }
+});

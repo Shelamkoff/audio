@@ -136,15 +136,21 @@ export async function loadAudioWaveform(source, options = {}) {
   }
   if (typeof OfflineAudioContext==='undefined') throw new DOMException('Offline audio decoding is unavailable','NotSupportedError');
   const url = typeof source==='string' ? resolveMediaUrl(source,typeof document==='undefined'?undefined:document.baseURI) : null;
-  const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(Blob.prototype.arrayBuffer.call(source),signal);
-  signal?.throwIfAborted();
-  if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
-  if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
-  const decoder = new OfflineAudioContext(1,1,16000);
-  const audio = await abortable(decoder.decodeAudioData(bytes),signal);
-  signal?.throwIfAborted();
-  if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
-  return createWaveformPeaks(Array.from({length:audio.numberOfChannels},(_,index)=>audio.getChannelData(index)),bins);
+  try {
+    const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(Blob.prototype.arrayBuffer.call(source),signal);
+    signal?.throwIfAborted();
+    if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
+    if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
+    const decoder = new OfflineAudioContext(1,1,16000);
+    const audio = await abortable(decoder.decodeAudioData(bytes),signal);
+    signal?.throwIfAborted();
+    if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
+    return createWaveformPeaks(Array.from({length:audio.numberOfChannels},(_,index)=>audio.getChannelData(index)),bins);
+  } catch(error) {
+    // At the public async boundary, cancellation has the same precedence
+    // for fetch, Blob reads and decode as it has for pending stream reads.
+    signal?.throwIfAborted();throw error;
+  }
 }
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
