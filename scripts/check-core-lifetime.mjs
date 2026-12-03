@@ -82,8 +82,11 @@ await createCases();
 // Do not retain loop-local values or call WeakRef.deref() during GC cycles.
 for(let i=0;i<12;i++){await tick();global.gc();}
 await tick();
-const retained=cases.filter(c=>c.player.deref()||c.media.deref()).map(c=>c.label);
-assert.deepEqual(retained,[],`Retained objects: ${retained.length}/${cases.length}`);
+const retained=cases.flatMap(c=>{
+  const player=!!c.player.deref(),media=!!c.media.deref();
+  return player||media?[{scenario:c.label,player,media}]:[];
+});
+assert.deepEqual(retained,[],`Retained pairs: ${retained.length}/${cases.length}; controllers: ${retained.filter(c=>c.player).length}; media: ${retained.filter(c=>c.media).length}`);
 // Keep handles live through the check and exercise their idempotent behavior.
 for(const handle of kept){if(Array.isArray(handle)){handle[0]();await handle[1].commit();await handle[1].cancel();}else if(handle)handle();}
 for(const job of promises)job.resolve([.5]);

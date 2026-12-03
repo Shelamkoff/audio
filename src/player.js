@@ -9,7 +9,8 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
 /** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentArtwork:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(state:PlayerState)=>void} Listener */
-/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,settle:((error?:PlaybackFailure)=>void)|null}} Attempt */
+/** @typedef {{settle:((error?:PlaybackFailure)=>void)|null}} NativePlayReaction */
+/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,reaction:NativePlayReaction}} Attempt */
 /** @typedef {{time:number,resume:boolean,actions:{preview:(seconds:number)=>void,finish:(commit:boolean)=>Promise<void>}|null}} Scrub */
 /** @typedef {{remove:(()=>void)|null}} SubscriptionKey */
 /** @typedef {Readonly<{active:boolean,preview(seconds:number):void,commit():Promise<void>,cancel():Promise<void>}>} ScrubSession */
@@ -134,12 +135,13 @@ function playFailure(error) {
 
 /**
  * Native play promises may remain pending after a controller has been
- * destroyed. Reactions retain only the attempt cell, not the controller.
- * Every terminal or superseding operation detaches its settle callback.
- * @param {Promise<void>} native @param {Attempt} attempt
+ * destroyed. Retain a separate callback-only cell, not the public request:
+ * a rejected public Promise can retain its originating controller through
+ * native error stack metadata even after its settle callback is cleared.
+ * @param {Promise<void>} native @param {NativePlayReaction} reaction
  */
-function observeNativePlay(native,attempt) {
-  void Promise.resolve(native).then(()=>attempt.settle?.(),error=>attempt.settle?.(playFailure(error)));
+function observeNativePlay(native,reaction) {
+  void Promise.resolve(native).then(()=>reaction.settle?.(),error=>reaction.settle?.(playFailure(error)));
 }
 
 /** @param {SubscriptionKey} key @returns {()=>void} */
@@ -266,7 +268,7 @@ export class AudioPlayer {
   #cancel() {
     const pending = this.#pending;
     this.#pending = null; this.#clearScrub(); this.#intent = false; this.#buffering = false;
-    if(pending){pending.settle=null;pending.reject(aborted());}
+    if(pending){pending.reaction.settle=null;pending.reject(aborted());}
   }
 
   /** @param {string|null} id */
@@ -342,10 +344,10 @@ export class AudioPlayer {
     /** @type {()=>void} */ let resolve = () => {};
     /** @type {(reason:unknown)=>void} */ let reject = () => {};
     /** @type {Promise<void>} */ const promise = new Promise((ok,fail) => {resolve=ok;reject=fail;});
-    /** @type {Attempt} */ const attempt = {promise,resolve,reject,settle:null};
-    attempt.settle=error=>this.#settle(attempt,error);
+    /** @type {Attempt} */ const attempt = {promise,resolve,reject,reaction:{settle:null}};
+    attempt.reaction.settle=error=>this.#settle(attempt,error);
     this.#pending = attempt;
-    try { observeNativePlay(media.play(),attempt); }
+    try { observeNativePlay(media.play(),attempt.reaction); }
     catch (error) { this.#settle(attempt,playFailure(error)); }
     this.#emit(); return promise;
   }
@@ -353,7 +355,7 @@ export class AudioPlayer {
   /** @param {Attempt} attempt @param {PlaybackFailure} [error] */
   #settle(attempt,error) {
     if (this.#pending !== attempt || !this.#media) return;
-    this.#pending = null;attempt.settle=null;
+    this.#pending = null;attempt.reaction.settle=null;
     const nativeError = this.#media.error;
     if (nativeError || error || this.#media.paused) {
       const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);
@@ -493,7 +495,7 @@ export class AudioPlayer {
       const reason=nativeFailure(media.error.code);
       if(this.#error?.code!==reason.code || this.#status!=='error')this.#error=reason;
       this.#status='error';
-      if(pending){pending.settle=null;pending.reject(asException(reason));}
+      if(pending){pending.reaction.settle=null;pending.reject(asException(reason));}
       this.#emit();return;
     }
     if(this.#scrub) {
