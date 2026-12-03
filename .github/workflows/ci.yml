@@ -71,6 +71,9 @@ jobs:
       - run: npm run build:pages
       - run: python test/browser/smoke.py
       - run: python test/browser/view.py
+      - name: Diagnose native media reload after a WebKit integration failure
+        if: failure() && matrix.browser == 'webkit'
+        run: python test/browser/diagnose_native_reload.py
       - run: python test/browser/view_lifecycle.py
       - run: python test/browser/integration_contract.py
       - run: python test/browser/scrub.py
