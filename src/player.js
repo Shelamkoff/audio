@@ -87,6 +87,20 @@ function readRanges(native, previous) {
   if(next!==null)return Object.freeze(next);
   return count===previous.length?previous:Object.freeze(previous.slice(0,count));
 }
+/**
+ * A native backend can report zero duration while exposing a positive
+ * position or seekable range (observed with WebKit/GStreamer). This is
+ * contradictory metadata, not proof that the recording has ended.
+ * Keep actual zero-length recordings distinct from unknown duration.
+ * @param {HTMLAudioElement} media
+ * @returns {number}
+ */
+function effectiveDuration(media) {
+  const duration=media.duration;
+  if(duration!==0)return duration;
+  const ranges=media.seekable;
+  return media.currentTime>0 || (ranges.length>0 && ranges.end(ranges.length-1)>0) ? NaN : duration;
+}
 /** @param {number} code @returns {PlaybackFailure} */
 function nativeFailure(code) {
   switch (code) {
@@ -190,7 +204,7 @@ export class AudioPlayer {
     const media = this.#media;
     const track = this.#selected === null ? null : this.#playlist.get(this.#selected);
     const active = media !== null && track !== null;
-    const duration = active ? media.duration : NaN;
+    const duration = active ? effectiveDuration(media) : NaN;
     /** @type {PlayerState} */
     const next = Object.freeze({
       playlist:this.#playlist,currentTrack:track,currentSource:track?this.#urls.get(track.id)?.url??null:null,currentArtwork:track?this.#urls.get(track.id)?.artworkUrl??null:null,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
@@ -399,12 +413,13 @@ export class AudioPlayer {
     const media=this.#audio();
     try {
       const target=commit?this.#seekTarget(session.time):media.currentTime;
+      const duration=effectiveDuration(media);
       if (commit) {
         media.currentTime=target;
         if(this.#status==='ended' && !media.ended)this.#status='paused';
       }
       // Explicitly seeking to the end must not restart the recording.
-      if(session.resume && !media.error && !media.ended && (!Number.isFinite(media.duration)||target<media.duration)) {
+      if(session.resume && !media.error && !media.ended && (!Number.isFinite(duration)||target<duration)) {
         await this.#start(); return;
       }
     } finally { this.#emit(); }

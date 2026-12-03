@@ -534,3 +534,41 @@ test('SSR imports are safe and browser-dependent creation fails explicitly witho
   assert.equal(typeof globalThis.document,'undefined');
   assert.throws(()=>createAudioPlayer(),{name:'NotSupportedError'});
 });
+
+test('contradictory zero duration does not invent an end or block scrub resumption', async () => {
+  const {player,media}=setup();
+  media.ready(0,ranges());
+  // A genuinely empty resource still has its native zero duration.
+  assert.equal(player.state.duration,0);
+  assert.equal(player.state.isLive,false);
+  media.seekable=ranges([0,5]);media.fire('progress');
+  assert.equal(player.state.duration,null);
+  assert.equal(player.state.isLive,false);
+  assert.deepEqual(player.state.seekable,[{start:0,end:5}]);
+  await start(player,media);
+  const scrub=player.beginScrub();scrub.preview(3);
+  const committed=scrub.commit();
+  assert.equal(media.plays.length,2);
+  assert.equal(media.currentTime,3);
+  assert.equal(player.state.playPending,true);
+  media.plays.at(-1).resolve();await committed;
+  assert.equal(player.state.status,'playing');
+  const cancel=player.beginScrub();cancel.preview(4);
+  const cancelled=cancel.cancel();
+  assert.equal(media.plays.length,3);
+  assert.equal(media.currentTime,3);
+  media.plays.at(-1).resolve();await cancelled;
+  assert.equal(player.state.status,'playing');
+  // Positive position alone is also evidence against zero duration.
+  media.seekable=ranges();media.fire('timeupdate');
+  assert.equal(player.state.duration,null);
+  // Only actual native metadata establishes the full duration.
+  media.ready(12,ranges([0,12]));
+  assert.equal(player.state.duration,12);
+  const end=player.beginScrub();end.preview(12);
+  await end.commit();
+  assert.equal(media.plays.length,3);
+  assert.equal(media.paused,true);
+  assert.equal(player.state.currentTime,12);
+  player.destroy();
+});
