@@ -402,7 +402,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   seek.addEventListener('pointerdown',event=>{
     if(seek.disabled||event.button!==0)return;
     if(!event.isPrimary||gesture){event.preventDefault();return;}
-    event.preventDefault();seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
+    event.preventDefault();delete seekArea.dataset.keyboard;seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
     try {
       const session=startScrub();
       if(!session)return;
@@ -421,10 +421,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
   seek.addEventListener('pointercancel',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
   seek.addEventListener('lostpointercapture',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
   doc.defaultView?.addEventListener('blur',()=>finishGesture(false),eventOptions);
-  seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;finishGesture(false);},eventOptions);
+  seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;delete seekArea.dataset.keyboard;finishGesture(false);},eventOptions);
   seek.addEventListener('input',()=>{if(!gesture)run(()=>player.seek(seek.valueAsNumber));},eventOptions);
   seek.addEventListener('keydown',event=>{
-    delete seekArea.dataset.pointer;
     // Escape belongs to the active scrub, not an enclosing editor/dialog.
     if(event.key==='Escape'&&gesture){event.preventDefault();event.stopPropagation();finishGesture(false);return;}
     if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -443,6 +442,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
     // Key autorepeat shares the preview transaction and commits on release.
     if(gesture && gesture.pointerId!==null)return;
     if(!gesture && event.repeat)return; // A canceled held key must not restart.
+    // Preventing native range navigation can prevent Firefox from updating
+    // :focus-visible after pointer focus. Track handled keyboard input here.
+    delete seekArea.dataset.pointer;seekArea.dataset.keyboard='true';
     try {
       if(!gesture) {
         const session=startScrub();

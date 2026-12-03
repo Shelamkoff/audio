@@ -160,8 +160,20 @@ with sync_playwright() as playwright:
     compact.get_by_role('button',name='Pause',exact=True).click()
     # Keyboard cue is retained, no rectangular outline.
     seek=compact.get_by_role('slider',name='Seek');seek.focus();page.keyboard.press('Home')
-    assert compact.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e,"::after").content') != 'none'
-    assert compact.locator('.audio-player__seek-area').evaluate('(e)=>getComputedStyle(e).outlineStyle')=='none'
+    area=compact.locator('.audio-player__seek-area')
+    cue=lambda: area.evaluate('(e)=>getComputedStyle(e,"::after").content') != 'none'
+    assert cue(), area.evaluate('e=>({keyboard:e.dataset.keyboard,pointer:e.dataset.pointer,focus:e.querySelector("input").matches(":focus"),focusVisible:e.querySelector("input").matches(":focus-visible")})')
+    assert area.evaluate('(e)=>getComputedStyle(e).outlineStyle')=='none'
+    # A pointer action must hide the keyboard cue even on an already
+    # focused slider; the next handled key restores it, and blur clears it.
+    box,y=drag_start(page,seek)
+    assert not cue()
+    page.mouse.up()
+    assert not cue()
+    page.keyboard.press('Home')
+    assert cue()
+    standard.get_by_role('button',name='Play',exact=True).focus()
+    assert not cue() and area.get_attribute('data-keyboard') is None
     # Holding a seek key must not stream native seek writes while audio plays.
     page.evaluate('player.seek(1)')
     compact.get_by_role('button',name='Play',exact=True).click()
