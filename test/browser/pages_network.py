@@ -73,14 +73,28 @@ try:
               const {loadAudioWaveform,createAudioPlayer,Playlist}=await import('./src/index.js');
               const same=await loadAudioWaveform('/voice.wav',{bins:4});
               const cross=await loadAudioWaveform(other+'/cors.wav',{bins:4});
-              let denied=false;
-              try {await loadAudioWaveform(other+'/voice.wav');}catch(error){denied=error.name==='TypeError';}
               window.httpPlayer=createAudioPlayer({playlist:new Playlist([{id:'http',src:'/voice.wav'}])});
               const go=document.createElement('button');go.id='http-play';go.textContent='Play HTTP';
               go.addEventListener('click',()=>httpPlayer.play().catch(e=>{window.httpError=e.name;}));document.body.append(go);
-              return {same,cross,denied};
+              return {same,cross};
             }''', other)
-            assert result['denied'], result
+            # Keep the deliberately denied CORS request in a separate phase.
+            # WebKit can also report its caught network rejection as a page
+            # error. Only that exact URL and access-control diagnostic count
+            # as expected; never suppress unrelated page errors.
+            denied = page.evaluate('''async (other)=>{
+              const {loadAudioWaveform}=await import('./src/index.js');
+              try {await loadAudioWaveform(other+'/voice.wav');return false;}
+              catch(error){return error.name==='TypeError';}
+            }''', other)
+            assert denied
+            page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
+            expected_path = other.split('://', 1)[1] + '/voice.wav'
+            expected = [error for error in errors if expected_path in error and
+                        'due to access control checks' in error]
+            assert len(expected)<=1, errors
+            errors[:] = [error for error in errors if error not in expected]
+            assert not errors, errors
             for peaks in (result['same'], result['cross']):
                 assert len(peaks)==4 and all(abs(v-.25)<.001 for v in peaks), result
             page.wait_for_function("httpPlayer.state.status==='ready' && httpPlayer.state.seekable.length>0")
