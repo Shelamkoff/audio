@@ -288,8 +288,30 @@ with sync_playwright() as playwright:
     touch=browser.new_page(viewport={'width':360,'height':900},has_touch=True)
     mount(touch)
     seek=touch.locator('#compact').get_by_role('slider',name='Seek');seek.scroll_into_view_if_needed();box=seek.bounding_box()
+    touch.evaluate("""()=>{
+      window.touchEvents=[];
+      const input=document.querySelector('#compact .audio-player__seek');
+      for(const type of ['touchstart','touchend','touchcancel','pointerdown','pointermove',
+        'pointerup','pointercancel','gotpointercapture','lostpointercapture','focus','blur','input','change','click']){
+        document.addEventListener(type,event=>{
+          if(event.composedPath().includes(input))touchEvents.push({
+            type:event.type,pointerType:event.pointerType,button:event.button,
+            primary:event.isPrimary,focused:document.activeElement===input,
+            disabled:input.disabled,prevented:event.defaultPrevented,
+            preview:player.state.scrubTime,writes:writes.length,plays
+          });
+        },{capture:true});
+      }
+    }""")
     touch.touchscreen.tap(box['x']+box['width']*.6,center(box))
-    assert touch.evaluate('writes.length===1 && player.state.scrubTime===null && plays===0')
+    try:
+        touch.wait_for_function('writes.length>=1 && player.state.scrubTime===null',timeout=2000)
+    except PlaywrightTimeoutError:
+        pass
+    assert touch.evaluate('writes.length===1 && player.state.scrubTime===null && plays===0'), touch.evaluate("""({
+      writes,plays,time:player.state.currentTime,preview:player.state.scrubTime,
+      status:player.state.status,events:touchEvents
+    })""")
     assert abs(touch.evaluate('player.state.currentTime')-7.2)<.3
     touch.evaluate('views.forEach(v=>v.destroy());player.destroy()')
     print('PASS: real scrubbing writes, pause/resume, cancel, shared preview, styled progress, centerlines, spacing, 320px reflow, touch tap and keyboard focus')
