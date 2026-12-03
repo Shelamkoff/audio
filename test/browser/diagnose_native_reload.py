@@ -11,6 +11,7 @@ import wave
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 from launch import launch_browser
+from media_server import serve_wav
 
 fixture = io.BytesIO()
 with wave.open(fixture, 'wb') as audio:
@@ -21,14 +22,16 @@ with wave.open(fixture, 'wb') as audio:
 
 wav = base64.b64encode(fixture.getvalue()).decode()
 
-with sync_playwright() as playwright:
+with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     browser = launch_browser(playwright)
-    for mode in ('same-url-reassign', 'same-url-load', 'different-url', 'same-url-seek'):
+    modes = ('same-url-reassign', 'same-url-load', 'different-url', 'same-url-seek')
+    for transport, mode in [('http', mode) for mode in modes] + [('blob', mode) for mode in modes]:
         page = browser.new_page()
+        page.goto(base + '/', timeout=10000)
         page.set_content('<button id="start">Play</button><button id="next">Next</button>')
-        page.evaluate("""({wav,mode}) => {
+        page.evaluate("""({wav,mode,transport}) => {
           const blob=new Blob([Uint8Array.from(atob(wav),c=>c.charCodeAt(0))],{type:'audio/wav'});
-          const urls=[URL.createObjectURL(blob),URL.createObjectURL(blob)];
+          const urls=transport==='http' ? ['/voice.wav','/second.wav'].map(path=>new URL(path,location.href).href) : [URL.createObjectURL(blob),URL.createObjectURL(blob)];
           const media=document.createElement('audio');
           window.media=media;window.events=[];window.errors=[];
           window.snapshot=()=>({time:media.currentTime,duration:media.duration,
@@ -54,12 +57,14 @@ with sync_playwright() as playwright:
             }
             play();
           };
-          window.cleanup=()=>{media.pause();media.removeAttribute('src');media.load();urls.forEach(url=>URL.revokeObjectURL(url));};
-        }""", {'wav':wav,'mode':mode})
+          window.cleanup=()=>{media.pause();media.removeAttribute('src');media.load();if(transport==='blob')urls.forEach(url=>URL.revokeObjectURL(url));};
+        }""", {'wav':wav,'mode':mode,'transport':transport})
         stage = 'initial metadata'
         before = None
+        initial = None
         try:
-            page.wait_for_function('media.readyState>=1 && Math.abs(media.duration-10)<.1',timeout=5000)
+            page.wait_for_function('media.readyState>=1 || media.error',timeout=5000)
+            initial = page.evaluate('snapshot()')
             stage = 'initial playback'
             page.click('#start')
             page.wait_for_function('!media.paused && media.currentTime>.4',timeout=5000)
@@ -74,7 +79,7 @@ with sync_playwright() as playwright:
             outcome = f'timed out during {stage}'
         finally:
             result = page.evaluate('({after:snapshot(),events,errors})')
-            print(json.dumps({'mode':mode,'outcome':outcome,'before':before,**result}),flush=True)
+            print(json.dumps({'transport':transport,'mode':mode,'outcome':outcome,'initial':initial,'before':before,**result}),flush=True)
             page.evaluate('cleanup()')
             page.close()
     browser.close()
