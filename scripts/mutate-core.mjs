@@ -120,7 +120,7 @@ try {
     } else if(!result.error&&result.status===0) {
       survived++;console.error('SURVIVED '+file+': '+label);
     } else {
-      invalid++;console.error('INCONCLUSIVE '+file+': '+label+'\n'+(result.error??output.slice(-2200)));
+      invalid++;console.error('INCONCLUSIVE '+file+': '+label+'\n'+(result.error??(output.match(/(?:^|\n)not ok [^\n]*[\s\S]*?(?=\n(?:# Subtest:|1\.\.|# tests )|$)/)?.[0]?.slice(0,3200)??output.slice(-2200))));
     }
   }
   console.log(`Curated mutants: ${killed} killed, ${survived} survived, ${invalid} inconclusive/invalid, ${mutants.length} total.`);
