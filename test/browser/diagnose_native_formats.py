@@ -1,7 +1,8 @@
 """Independent native audio diagnostic. Never changes integration test results.
 
-Compare PCM sample rate, channels, duration, transport and preload mode
-without importing the library or replacing any native media properties.
+Compare PCM sample rate, channels, duration, transport, preload mode,
+DOM attachment and explicit load without importing the library or
+replacing any native media properties.
 """
 import base64
 import io
@@ -46,14 +47,25 @@ with sync_playwright() as playwright:
     browser = launch_browser(playwright)
     for rate, channels, seconds, signal in cases:
         data = fixture(rate, channels, seconds, signal)
+        # Keep the existing format matrix intact. For the failing 10-second
+        # HTTP fixture and 12-second demo-like fixture, also vary the native
+        # resource-selection mechanism and attachment independently.
+        configurations = [(transport,preload,False,True,0)
+                          for transport,preload in (('http','metadata'),('blob','metadata'),('http','auto'),('blob','auto'))]
+        if (rate,channels,seconds) in ((8000,1,10),(16000,1,12)):
+            configurations += [(transport,'metadata',attached,explicit_load,trial)
+                               for transport in ('http','blob')
+                               for attached,explicit_load in ((False,False),(True,False),(True,True))
+                               for trial in (1,2)]
         with serve_wav(data) as base:
-            for transport, preload in (('http','metadata'), ('blob','metadata'), ('http','auto'), ('blob','auto')):
+            for transport, preload, attached, explicit_load, trial in configurations:
                 page = browser.new_page()
                 try:
                     page.goto(base + '/', timeout=10000)
                     page.set_content('<button id="play">Play</button>')
-                    page.evaluate("""({data,transport,preload})=>{
+                    page.evaluate("""({data,transport,preload,attached,explicitLoad})=>{
                       const media=document.createElement('audio');
+                      if(attached)document.body.append(media);
                       window.media=media;window.trace=[];window.rejected=null;
                       window.snapshot=()=>({duration:media.duration,time:media.currentTime,
                         readyState:media.readyState,networkState:media.networkState,
@@ -65,10 +77,11 @@ with sync_playwright() as playwright:
                       }
                       const src=transport==='http'?new URL('/voice.wav',location.href).href:
                         URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:'audio/wav'}));
-                      media.preload=preload;media.src=src;media.load();
+                      media.preload=preload;media.src=src;if(explicitLoad)media.load();
                       document.querySelector('#play').onclick=()=>media.play().catch(e=>{window.rejected={name:e.name,message:e.message};});
-                      window.cleanup=()=>{media.pause();media.removeAttribute('src');media.load();if(transport==='blob')URL.revokeObjectURL(src);};
-                    }""", {'data':base64.b64encode(data).decode() if transport=='blob' else '', 'transport':transport,'preload':preload})
+                      window.cleanup=()=>{media.pause();media.removeAttribute('src');media.load();media.remove();if(transport==='blob')URL.revokeObjectURL(src);};
+                    }""", {'data':base64.b64encode(data).decode() if transport=='blob' else '', 'transport':transport,'preload':preload,
+                           'attached':attached,'explicitLoad':explicit_load})
                     full = """seconds=>Number.isFinite(media.duration)&&Math.abs(media.duration-seconds)<.05&&
                       media.seekable.length===1&&media.seekable.start(0)<=.05&&media.seekable.end(0)>=seconds-.05"""
                     try:
@@ -96,7 +109,8 @@ with sync_playwright() as playwright:
                             except PlaywrightTimeoutError:
                                 pass
                     print(json.dumps({'rate':rate,'channels':channels,'seconds':seconds,'signal':signal,
-                        'transport':transport,'preload':preload,'initial_ok':initial_ok,'played':played,
+                        'transport':transport,'preload':preload,'attached':attached,'explicit_load':explicit_load,'trial':trial,
+                        'initial_ok':initial_ok,'played':played,
                         'seek_ok':seek_ok,'initial':initial,'after_play':after_play,
                         **page.evaluate('({final:snapshot(),trace,rejected})')}),flush=True)
                     page.evaluate('cleanup()')
