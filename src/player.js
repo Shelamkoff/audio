@@ -245,7 +245,10 @@ export class AudioPlayer {
     this.#selected = id; this.#error = null;
     this.#status = id === null ? 'empty' : 'loading';
     const url = id === null ? undefined : this.#urls.get(id)?.url;
-    if (url === undefined) media.removeAttribute('src'); else media.src = url;
+    // Different occurrence IDs can resolve to the same URL. Reload the
+    // resource to reset its position, without triggering a redundant src
+    // assignment (which itself schedules native resource selection).
+    if (url === undefined) media.removeAttribute('src'); else if(media.src!==url) media.src = url;
     media.load();
   }
 

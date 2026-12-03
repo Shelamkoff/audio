@@ -102,6 +102,36 @@ test('natural completion advances once; repeat-one and final end', async () => {
   assert.equal(player.state.status, 'ended');
   assert.equal(media.plays.length, 3);
 });
+test('different occurrences of one resolved URL reload once without reassigning src', async () => {
+  const {player,media}=setup(new Playlist([
+    {id:'a',src:'/same.wav'}, {id:'b',src:'https://example.test/same.wav'},
+    {id:'c',src:'/other.wav'}
+  ]));
+  media.ready();await start(player,media);media.currentTime=20;
+  let source=media.src,assignments=0;
+  Object.defineProperty(media,'src',{get:()=>source,set:value=>{assignments++;source=value;}});
+  const loads=media.loads;
+  const next=player.next();
+  assert.equal(player.state.currentTrack.id,'b');
+  assert.equal(media.currentTime,0);
+  assert.equal(media.loads,loads+1);
+  assert.equal(assignments,0);
+  assert.equal(player.state.playPending,true);
+  media.ready();media.plays.at(-1).resolve();assert.equal(await next,true);
+  const old=player.play();
+  player.pause();
+  await assert.rejects(old,{name:'AbortError'});
+  media.plays.at(-1).resolve();await flush();
+  player.select('a');
+  assert.equal(player.state.currentTrack.id,'a');
+  assert.equal(media.loads,loads+2);
+  assert.equal(assignments,0);
+  assert.equal(media.paused,true);
+  player.select('c');
+  assert.equal(assignments,1);
+  assert.equal(source,'https://example.test/other.wav');
+  assert.equal(media.loads,loads+3);
+});
 test('playlist replacement preserves active source, metadata edits and position', async () => {
   const { player, media } = setup(); media.ready(); await start(player, media);
   media.currentTime = 32; media.fire('timeupdate'); const loads = media.loads;
