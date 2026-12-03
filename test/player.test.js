@@ -11,7 +11,7 @@ class Media extends EventTarget {
   currentTime = 0; duration = NaN; buffered = ranges(); seekable = ranges(); seeking = false;
   volume = 1; muted = false; playbackRate = 1; defaultPlaybackRate = 1; error = null;
   loads = 0; plays = [];
-  load() { this.loads++; this.paused = true; this.ended = false; this.currentTime = 0; this.duration = NaN; this.readyState = 0; this.error = null; this.seekable = ranges(); this.buffered = ranges(); }
+  load() { this.loads++; this.paused = true; this.ended = false; this.currentTime = 0; this.duration = NaN; this.readyState = 0; this.error = null; this.seeking = false; this.seekable = ranges(); this.buffered = ranges(); }
   removeAttribute(name) { if (name === 'src') this.src = ''; }
   pause() { this.paused = true; }
   play() {
@@ -245,6 +245,38 @@ test('seek to end does not unexpectedly restart; error invalidates active scrub'
   const {player,media}=setup();media.ready();await start(player,media);
   const a=player.beginScrub();a.preview(120);await a.commit();assert.equal(media.currentTime,120);assert.equal(media.plays.length,1);assert.equal(media.paused,true);
   const b=player.beginScrub();b.preview(20);media.error={code:3};media.fire('error');await b.commit();assert.equal(player.state.status,'error');assert.equal(player.state.scrubTime,null);
+});
+test('terminal decode failure after an end seek clears seeking and permits explicit recovery', async () => {
+  const {player,media}=setup(list('a','b'),{repeat:'all'});
+  media.ready();await start(player,media);
+  const scrub=player.beginScrub();scrub.preview(120);media.seeking=true;
+  await scrub.commit();
+  assert.equal(player.state.currentTime,120);
+  assert.equal(player.state.seeking,true);
+  assert.equal(player.state.scrubTime,null);
+  assert.equal(media.plays.length,1);
+  // A real decoder may leave seeking true even after its terminal error.
+  media.error={code:3};media.fire('error');
+  assert.equal(media.seeking,true);
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.error.code,'decode');
+  assert.equal(player.state.seeking,false);
+  assert.equal(player.state.playPending,false);
+  assert.equal(player.state.buffering,false);
+  assert.equal(player.state.currentTrack.id,'a');
+  media.end();
+  assert.equal(player.state.currentTrack.id,'a');
+  assert.equal(media.plays.length,1);
+  const loads=media.loads;
+  player.stop();
+  assert.equal(media.loads,loads+1);
+  assert.equal(player.state.status,'loading');
+  assert.equal(player.state.error,null);
+  assert.equal(player.state.seeking,false);
+  media.ready();player.seek(5);
+  assert.equal(player.state.currentTime,5);
+  await start(player,media);
+  assert.equal(player.state.status,'playing');
 });
 test('lost seekable range invalidates scrub without resuming or writing time', async () => {
   const {player,media}=setup();media.ready();await start(player,media);

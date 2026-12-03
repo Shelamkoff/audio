@@ -198,7 +198,7 @@ export class AudioPlayer {
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
       seekable:active ? readRanges(media.seekable,previous?.seekable ?? emptyRanges) : emptyRanges,
-      buffering:this.#buffering,seeking:active && media.seeking,scrubTime:this.#scrub?.time ?? null,playPending:this.#pending !== null,
+      buffering:this.#buffering,seeking:active && this.#status!=='error' && !media.error && media.seeking,scrubTime:this.#scrub?.time ?? null,playPending:this.#pending !== null,
       volume:media?.volume ?? previous?.volume ?? 1,muted:media?.muted ?? previous?.muted ?? false,playbackRate:media?.playbackRate ?? previous?.playbackRate ?? 1,
       repeat:this.#repeat,shuffle:this.#order.shuffle,canNext:this.#order.adjacent(this.#selected,1,this.#repeat) !== null,canPrevious:this.#order.adjacent(this.#selected,-1,this.#repeat) !== null,error:this.#error
     });
