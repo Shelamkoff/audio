@@ -72,3 +72,24 @@ test('deterministic multichannel PCM fixtures agree with an independent sample-t
     assert.deepEqual(createWaveformPeaks(channels,bins),expected,`fixture ${trial}`);
   }
 });
+
+test('PCM input rejects invalid channel counts and changes to the channel list',()=>{
+  for(const length of [NaN,Infinity,-1,.5,'1',2**32]){
+    const input=new Proxy([Float32Array.of(.5)],{get(target,key,receiver){
+      return key==='length'?length:Reflect.get(target,key,receiver);
+    }});
+    assert.throws(()=>createWaveformPeaks(input),TypeError);
+  }
+  const input=[Float32Array.of(.5)];
+  Object.defineProperty(input,0,{get(){input.push(Float32Array.of(.7));return Float32Array.of(.5);}});
+  assert.throws(()=>createWaveformPeaks(input),TypeError);
+});
+
+test('sparse PCM channel input never evaluates an inherited index accessor',()=>{
+  let reads=0;
+  const prototype=Object.create(Array.prototype,{0:{get(){reads++;return Float32Array.of(.5);}}});
+  const channels=Array(1);
+  Object.setPrototypeOf(channels,prototype);
+  assert.throws(()=>createWaveformPeaks(channels),TypeError);
+  assert.equal(reads,0);
+});

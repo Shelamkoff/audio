@@ -38,14 +38,16 @@ export function normalizeWaveform(values) {
  */
 export function createWaveformPeaks(channels, bins = 96) {
   if (!Number.isSafeInteger(bins) || bins < 1 || bins > maxBins) throw new TypeError('Expected 1–512 waveform bins');
-  if (!Array.isArray(channels) || channels.length === 0) throw new TypeError('Expected PCM channels');
+  if (!Array.isArray(channels)) throw new TypeError('Expected PCM channels');
   const channelCount = channels.length;
+  if(!Number.isSafeInteger(channelCount)||channelCount<1||channelCount>0xffffffff)throw new TypeError('Expected PCM channels');
   /** @type {Float32Array[]} */
   const inputs = [];
   let length = 0;
   for (let i = 0; i < channelCount; i++) {
+    if(!Object.hasOwn(channels,i))throw new TypeError('Expected equal-length Float32Array channels');
     const channel = channels[i];
-    if (!Object.hasOwn(channels,i) || !channel || typedArrayTag?.call(channel) !== 'Float32Array') throw new TypeError('Expected equal-length Float32Array channels');
+    if (!channel || typedArrayTag?.call(channel) !== 'Float32Array') throw new TypeError('Expected equal-length Float32Array channels');
     const samples = typedArrayLength?.call(channel);
     if (typeof samples !== 'number' || samples === 0 || (i > 0 && samples !== length)) throw new TypeError('Expected equal-length Float32Array channels');
     length = samples;

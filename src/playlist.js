@@ -94,17 +94,22 @@ export class Playlist {
   /** @param {readonly TrackInput[]} [tracks] */
   constructor(tracks = []) {
     if (!Array.isArray(tracks)) throw new TypeError('Expected an array of tracks');
+    // Accessors can mutate the input while tracks are normalized. Bound
+    // iteration by the original array length and reject a changed shape.
+    const length=tracks.length;
+    if(!Number.isSafeInteger(length)||length<0||length>0xffffffff)throw new TypeError('Invalid playlist length');
     /** @type {Track[]} */
     const copy = [];
     /** @type {Map<string, number>} */
     const index = new Map();
-    for (let i = 0; i < tracks.length; i++) {
+    for (let i = 0; i < length; i++) {
       if (!Object.hasOwn(tracks, i)) throw new TypeError('Playlist cannot contain holes');
       const track = createTrack(tracks[i]);
       if (index.has(track.id)) throw new TypeError('Duplicate track ID');
       index.set(track.id, i);
       copy.push(track);
     }
+    if(tracks.length!==length)throw new TypeError('Playlist length changed during normalization');
     this.#tracks = Object.freeze(copy);
     this.#index = index;
     Object.freeze(this);

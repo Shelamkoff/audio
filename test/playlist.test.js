@@ -185,3 +185,33 @@ test('metadata edits preserve the immutable ID index without rebuilding it', () 
   assert.equal(updated.indexOf('5000'), 5000);
   assert.equal(updated.indexOf('new'), -1);
 });
+
+test('playlist normalization rejects a changing input length without visiting appended records',()=>{
+  let extraReads=0;
+  const growing=[track('a')];
+  Object.defineProperty(growing,0,{get(){
+    Object.defineProperty(growing,1,{configurable:true,get(){
+      extraReads++;growing.length=1;return track('b');
+    }});
+    return track('a');
+  }});
+  assert.throws(()=>new Playlist(growing),TypeError);
+  assert.equal(extraReads,0);
+  const shrinking=[track('a'),track('b')];
+  Object.defineProperty(shrinking,0,{get(){shrinking.length=1;return track('a');}});
+  assert.throws(()=>new Playlist(shrinking),TypeError);
+});
+
+test('playlist length is a valid fixed array length rather than an arbitrary proxy value',()=>{
+  for(const length of [NaN,Infinity,-1,.5,'1',2**32]){
+    const array=new Proxy([],{get(target,key,receiver){return key==='length'?length:Reflect.get(target,key,receiver);}});
+    assert.throws(()=>new Playlist(array),TypeError);
+  }
+  let reads=0;
+  const input=new Proxy([track('a'),track('b'),track('c')],{get(target,key,receiver){
+    if(key==='length')reads++;
+    return Reflect.get(target,key,receiver);
+  }});
+  assert.deepEqual(ids(new Playlist(input)),['a','b','c']);
+  assert.equal(reads,2);
+});
