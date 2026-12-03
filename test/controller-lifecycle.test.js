@@ -198,3 +198,52 @@ test('unchanged source membership reuses the entire lookup on large metadata edi
     assert.equal(player.state.currentArtwork,'https://example.test/two/updated.png');
   }finally{Map.prototype.set=set;player.destroy();}
 });
+
+test('stable selection snapshots avoid repeated playlist lookups and freezing discarded candidates',()=>{
+  const media=new Media();
+  const playlist=new Playlist([{id:'a',src:'a.wav',artwork:'cover.png'},{id:'b',src:'b.wav'}]);
+  let base='https://example.test/one/';
+  const player=new AudioPlayer(media,()=>base,{playlist});
+  media.ready([0,60]);
+  const initial=player.state;
+  const get=Playlist.prototype.get,indexOf=Playlist.prototype.indexOf,freeze=Object.freeze;
+  let gets=0,indices=0,freezes=0,timeReads=0,notifications=0,position=0;
+  Object.defineProperty(media,'currentTime',{configurable:true,get(){timeReads++;return position;},set(value){position=value;}});
+  player.subscribe(state=>{notifications++;assert.ok(Object.isFrozen(state));});
+  try{
+    Playlist.prototype.get=function(...args){gets++;return get.apply(this,args);};
+    Playlist.prototype.indexOf=function(...args){indices++;return indexOf.apply(this,args);};
+    Object.freeze=function(value){
+      if(value&&Object.hasOwn(value,'playlist')&&Object.hasOwn(value,'playPending'))freezes++;
+      return freeze(value);
+    };
+    for(let i=0;i<1000;i++)media.dispatchEvent(new Event('timeupdate'));
+    assert.equal(player.state,initial);
+    assert.deepEqual({gets,indices,freezes,timeReads,notifications},{gets:0,indices:0,freezes:0,timeReads:1000,notifications:0});
+    for(let i=1;i<=1000;i++){
+      position=i/100;media.dispatchEvent(new Event('timeupdate'));
+    }
+    assert.deepEqual({gets,indices,freezes,timeReads,notifications},{gets:0,indices:0,freezes:1000,timeReads:2000,notifications:1000});
+    assert.equal(player.state.currentTime,10);
+    assert.equal(player.state.currentTrack,initial.currentTrack);
+    assert.equal(player.state.currentIndex,0);
+    // Rebase can keep the same playlist/selection yet change resolved URLs.
+    base='https://example.test/two/';player.setPlaylist(playlist);
+    assert.equal(player.state.currentTrack,initial.currentTrack);
+    assert.equal(player.state.currentSource,'https://example.test/two/a.wav');
+    assert.equal(player.state.currentArtwork,'https://example.test/two/cover.png');
+    assert.equal(player.state.currentIndex,0);
+    player.select('b');
+    assert.equal(player.state.currentTrack.id,'b');
+    assert.equal(player.state.currentIndex,1);
+    const edited=playlist.withUpdatedTrack({...playlist.get('b'),title:'Updated'}).withMovedTrack('b',0);
+    player.setPlaylist(edited);
+    assert.equal(player.state.currentTrack.title,'Updated');
+    assert.equal(player.state.currentIndex,0);
+    assert.equal(player.state.currentArtwork,null);
+    assert.ok(Object.isFrozen(player.state));
+  }finally{
+    Playlist.prototype.get=get;Playlist.prototype.indexOf=indexOf;Object.freeze=freeze;
+    player.destroy();
+  }
+});

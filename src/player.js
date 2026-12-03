@@ -232,7 +232,13 @@ export class AudioPlayer {
   #emit() {
     const previous = this.#snapshot;
     const media = this.#media;
-    const track = this.#selected === null ? null : this.#playlist.get(this.#selected);
+    // Immutable playlist and occurrence identity determine the same track
+    // and canonical position. High-frequency media updates need no repeated
+    // ID validation or playlist index lookup when those inputs are unchanged.
+    const sameSelection=previous!==null&&previous.playlist===this.#playlist&&(previous.currentTrack?.id??null)===this.#selected;
+    const track=sameSelection?previous.currentTrack:this.#selected===null?null:this.#playlist.get(this.#selected);
+    const currentIndex=sameSelection?previous.currentIndex:track?this.#playlist.indexOf(track.id):-1;
+    const source=track?this.#urls.get(track.id):undefined;
     const active = media !== null && track !== null;
     // Public commands can run between a native failure and its queued
     // error event. Reconcile the actual resource before every publication,
@@ -263,19 +269,21 @@ export class AudioPlayer {
       else this.#scrub.time=this.#seekTarget(this.#scrub.time,nativeSeekable);
     }
     const duration = active ? effectiveDuration(media) : NaN;
+    const position=active?media.currentTime:0;
     /** @type {PlayerState} */
-    const next = Object.freeze({
-      playlist:this.#playlist,currentTrack:track,currentSource:track?this.#urls.get(track.id)?.url??null:null,currentArtwork:track?this.#urls.get(track.id)?.artworkUrl??null:null,currentIndex:track ? this.#playlist.indexOf(track.id) : -1,status:this.#status,
-      currentTime:active && Number.isFinite(media.currentTime) ? Math.max(0,media.currentTime) : 0,
+    const next = {
+      playlist:this.#playlist,currentTrack:track,currentSource:source?.url??null,currentArtwork:source?.artworkUrl??null,currentIndex,status:this.#status,
+      currentTime:Number.isFinite(position)?Math.max(0,position):0,
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
       seekable:nativeSeekable ? readRanges(nativeSeekable,previous?.seekable ?? emptyRanges) : emptyRanges,
       buffering:this.#buffering,seeking:active && this.#status!=='error' && !media.error && media.seeking,scrubTime:this.#scrub?.time ?? null,playPending:this.#pending !== null,
       volume:media?.volume ?? previous?.volume ?? 1,muted:media?.muted ?? previous?.muted ?? false,playbackRate:media?.playbackRate ?? previous?.playbackRate ?? 1,
       repeat:this.#repeat,shuffle:this.#order.shuffle,canNext:this.#order.adjacent(this.#selected,1,this.#repeat) !== null,canPrevious:this.#order.adjacent(this.#selected,-1,this.#repeat) !== null,error:this.#error
-    });
+    };
     if (previous && Object.keys(next).every(key => { const k = /** @type {keyof PlayerState} */ (key); return next[k] === previous[k]; })) return;
-    this.#snapshot = next;
+    // Discarded candidates never escape. Freeze only published snapshots.
+    this.#snapshot = Object.freeze(next);
     this.#notifications.push({state:next,revision:++this.#revision});
     if (this.#notifying) return;
     this.#notifying = true;
