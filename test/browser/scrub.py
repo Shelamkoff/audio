@@ -113,7 +113,7 @@ with sync_playwright() as playwright:
     page.set_viewport_size({'width':480,'height':1100})
     page.evaluate('player.seek(1.2);writes.length=0')
     box=rail.bounding_box()
-    rail.click(position={'x':7+(box['width']-14)*.1,'y':box['height']/2})
+    rail.locator('..').click(position={'x':7+(box['width']-14)*.1,'y':box['height']/2})
     assert abs(page.evaluate('player.state.currentTime')-1.2)<.06
     assert page.evaluate('writes.length===1 && player.state.status==="paused"')
     # Theme-supplied dimensions must also preserve the pointer/rail geometry.
@@ -122,7 +122,7 @@ with sync_playwright() as playwright:
     assert abs(painted_box['width']-(box['width']-24))<.75
     assert painted_box['height']==8
     assert abs(center(painted_box)-center(standard.locator('.audio-player__button--primary').bounding_box()))<.75
-    rail.click(position={'x':painted_box['x']-box['x']+painted_box['width']*.9,'y':box['height']/2})
+    rail.locator('..').click(position={'x':painted_box['x']-box['x']+painted_box['width']*.9,'y':box['height']/2})
     assert abs(page.evaluate('player.state.currentTime')-10.8)<.06
     assert page.evaluate('writes.length===1 && player.state.status==="paused"')
     page.evaluate("document.querySelector('#standard').style.removeProperty('--audio-progress-thumb-size');document.querySelector('#standard').style.removeProperty('--audio-progress-height')")
@@ -153,7 +153,7 @@ with sync_playwright() as playwright:
     # Paused click performs a single seek and does not restart playback.
     page.evaluate('writes.length=0;window.beforePlays=plays')
     slider=standard.get_by_role('slider',name='Seek')
-    box=slider.bounding_box();slider.click(position={'x':box['width']*.25,'y':box['height']/2})
+    box=slider.bounding_box();slider.locator('..').click(position={'x':box['width']*.25,'y':box['height']/2})
     assert page.evaluate("writes.length===1 && writes[0].paused && plays===beforePlays && player.state.status==='paused'")
     assert abs(page.evaluate('player.state.currentTime')-3)<.2
     # Escape cancels a real drag without committing, even after pointerup.
@@ -291,10 +291,11 @@ with sync_playwright() as playwright:
     touch.evaluate("""()=>{
       window.touchEvents=[];
       const input=document.querySelector('#compact .audio-player__seek');
+      const area=input.parentElement;
       for(const type of ['touchstart','touchend','touchcancel','pointerdown','pointermove',
         'pointerup','pointercancel','gotpointercapture','lostpointercapture','focus','blur','input','change','click']){
         document.addEventListener(type,event=>{
-          if(event.composedPath().includes(input))touchEvents.push({
+          if(event.composedPath().includes(area))touchEvents.push({
             type:event.type,pointerType:event.pointerType,button:event.button,
             primary:event.isPrimary,focused:document.activeElement===input,
             disabled:input.disabled,prevented:event.defaultPrevented,
@@ -313,6 +314,9 @@ with sync_playwright() as playwright:
       status:player.state.status,events:touchEvents
     })""")
     assert abs(touch.evaluate('player.state.currentTime')-7.2)<.3
+    # The native range remains accessible for non-pointer input events.
+    touch.evaluate("const input=document.querySelector('#compact .audio-player__seek');input.value='4';input.dispatchEvent(new Event('input',{bubbles:true}))")
+    assert touch.evaluate('writes.length===2 && writes[1].value===4 && player.state.currentTime===4 && plays===0')
     touch.evaluate('views.forEach(v=>v.destroy());player.destroy()')
     print('PASS: real scrubbing writes, pause/resume, cancel, shared preview, styled progress, centerlines, spacing, 320px reflow, touch tap and keyboard focus')
     browser.close()

@@ -72,7 +72,7 @@ with sync_playwright() as playwright:
     seek.focus()
     page.keyboard.press('Home')
     page.wait_for_function('!player.state.seeking && player.state.currentTime < .2 && !player.state.error')
-    seek.click(position={'x':seek.bounding_box()['width']*.75,'y':seek.bounding_box()['height']/2})
+    seek.locator('..').click(position={'x':seek.bounding_box()['width']*.75,'y':seek.bounding_box()['height']/2})
     page.wait_for_function('Math.abs(player.state.currentTime-9)<.6')
     page.evaluate("player.seek(5); window.bar=document.querySelector('#compact .audio-player__waveform > svg rect')")
     assert page.evaluate("Math.abs(parseFloat(document.querySelector('#compact .audio-player__waveform').style.getPropertyValue('--_audio-progress'))-5/12*100)<1")

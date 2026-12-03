@@ -33,6 +33,8 @@ MUTANTS = (
      'if(old)void old.session.cancel().catch(()=>{});', ''),
     (VIEW, 'view.js', 'rewrite unchanged text at every preview',
      'if(node.textContent!==value)node.textContent=value;', 'node.textContent=value;'),
+    (VIEW, 'view.js', 'allow native range to compete with managed pointer gestures',
+     "seek.style.pointerEvents='none';", ''),
     (VIEW, 'view.js', 'do not synchronize the shared seek position',
      'if(seek.valueAsNumber!==seekValue)seek.value=String(seekValue);', ''),
     (VIEW, 'view-graphics.js', 'rebuild waveform for equal sample values',

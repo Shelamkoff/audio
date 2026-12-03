@@ -123,6 +123,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const timeline=element('div','audio-player__timeline');
   const progress=element('progress','audio-player__buffer'); progress.setAttribute('aria-label',text.buffered); progress.max=1; progress.value=0;
   const seek=slider(text.seek,'audio-player__seek'); seek.min='0'; seek.max='1'; seek.step='any'; seek.value='0'; seek.disabled=true;
+  // Native range remains focusable and accepts assistive input, but the
+  // surrounding surface owns pointer hit testing. Touch defaults on a native
+  // range may emit another input after pointerup, even if pointerdown was canceled.
+  seek.style.pointerEvents='none';
   const seekArea=element('div','audio-player__seek-area');
   const graphic=createTimelineGraphic(doc);
   const progressRail=element('div','audio-player__progress-rail'); progressRail.setAttribute('aria-hidden','true');
@@ -160,7 +164,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   function detachGesture() {
     if(startingScrub)startCancelled=true;
     const old=gesture; gesture=null;
-    if(old && old.pointerId!==null && seek.hasPointerCapture(old.pointerId)) seek.releasePointerCapture(old.pointerId);
+    if(old && old.pointerId!==null && seekArea.hasPointerCapture(old.pointerId)) seekArea.releasePointerCapture(old.pointerId);
     delete seekArea.dataset.dragging;
     return old;
   }
@@ -397,9 +401,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
   play.addEventListener('click',()=>run(()=>player.state.status==='playing'||player.state.playPending ? player.pause():player.play()),eventOptions);
   previous.addEventListener('click',()=>run(()=>player.previous(),true),eventOptions);
   next.addEventListener('click',()=>run(()=>player.next(),true),eventOptions);
-  // Own pointer gestures so native range input does not seek on each movement.
-  // The range remains a native focusable control for keyboard/assistive input.
-  seek.addEventListener('pointerdown',event=>{
+  // The pointer surface owns gestures. The separately focusable range
+  // continues to receive keyboard and assistive-technology input.
+  seekArea.addEventListener('pointerdown',event=>{
     if(seek.disabled||event.button!==0)return;
     if(!event.isPrimary||gesture){event.preventDefault();return;}
     event.preventDefault();delete seekArea.dataset.keyboard;seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
@@ -407,19 +411,19 @@ export function mountAudioPlayer(holder, player, options = {}) {
       const session=startScrub();
       if(!session)return;
       gesture={pointerId:event.pointerId,session};seekArea.dataset.dragging='true';
-      seek.setPointerCapture(event.pointerId);session.preview(pointerTime(event));
+      seekArea.setPointerCapture(event.pointerId);session.preview(pointerTime(event));
     } catch(error){finishGesture(false);onError(error);}
   },eventOptions);
-  seek.addEventListener('pointermove',event=>{
+  seekArea.addEventListener('pointermove',event=>{
     if(gesture?.pointerId!==event.pointerId)return;
     try{gesture.session.preview(pointerTime(event));}catch(error){finishGesture(false);onError(error);}
   },eventOptions);
-  seek.addEventListener('pointerup',event=>{
+  seekArea.addEventListener('pointerup',event=>{
     if(gesture?.pointerId!==event.pointerId)return;
     try{gesture.session.preview(pointerTime(event));finishGesture(true);}catch(error){finishGesture(false);onError(error);}
   },eventOptions);
-  seek.addEventListener('pointercancel',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
-  seek.addEventListener('lostpointercapture',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
+  seekArea.addEventListener('pointercancel',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
+  seekArea.addEventListener('lostpointercapture',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
   doc.defaultView?.addEventListener('blur',()=>finishGesture(false),eventOptions);
   seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;delete seekArea.dataset.keyboard;finishGesture(false);},eventOptions);
   seek.addEventListener('input',()=>{if(!gesture)run(()=>player.seek(seek.valueAsNumber));},eventOptions);

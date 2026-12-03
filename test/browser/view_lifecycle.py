@@ -126,10 +126,18 @@ with sync_playwright() as playwright:
         if mode=='blur':assert page.evaluate('document.activeElement===outside')
         page.evaluate('player.pause()')
 
+    # Pointer hit testing must bypass the native range, while keyboard and
+    # assistive input continue to target it. This prevents a second native
+    # seek after the managed touch transaction has committed.
+    reset()
+    assert page.evaluate('''()=>{const r=seek.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return getComputedStyle(seek).pointerEvents==='none'&&hit!==seek&&seek.parentElement.contains(hit)}''')
+    page.evaluate("seek.focus();seek.value='2';seek.dispatchEvent(new Event('input',{bubbles:true}))")
+    assert page.evaluate('document.activeElement===seek && Math.abs(player.state.currentTime-2)<.2')
+
     # Focus itself can invoke host callbacks before pointerdown starts scrub.
     reset()
     page.evaluate("seek.addEventListener('focus',()=>view.destroy(),{once:true});window.savedSeek=seek")
-    page.get_by_role('slider', name='Seek').click()
+    page.locator('.audio-player__seek-area').click()
     assert page.evaluate('player.state.scrubTime===null && !savedSeek.isConnected')
     assert page.evaluate("player.state.status==='ready'")
 

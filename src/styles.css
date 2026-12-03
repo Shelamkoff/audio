@@ -103,18 +103,19 @@
     var(--_audio-buffer-fill) var(--_audio-range-value, 0%) max(var(--_audio-range-value, 0%), var(--_audio-buffer-value, 0%)),
     var(--_audio-rail) max(var(--_audio-range-value, 0%), var(--_audio-buffer-value, 0%)) 100%);
 }
-.audio-player__seek { touch-action: pan-y; }
+.audio-player__seek-area { touch-action: pan-y; cursor: pointer; }
+.audio-player__seek-area:has(.audio-player__seek:disabled) { cursor: not-allowed; }
 .audio-player__volume::-webkit-slider-runnable-track { height: var(--_audio-rail-height); border-radius: calc(var(--_audio-rail-height) / 2); background: var(--_audio-rail-paint); border: 0; }
 .audio-player__volume::-moz-range-track { height: var(--_audio-rail-height); border-radius: calc(var(--_audio-rail-height) / 2); background: var(--_audio-rail-paint); border: 0; }
 .audio-player__volume::-webkit-slider-thumb { appearance: none; width: var(--_audio-knob-size); height: var(--_audio-knob-size); border-radius: 50%; border: 0; background: var(--_audio-knob-color); margin-top: calc((var(--_audio-rail-height) - var(--_audio-knob-size)) / 2); }
 .audio-player__volume::-moz-range-thumb { width: var(--_audio-knob-size); height: var(--_audio-knob-size); border-radius: 50%; border: 0; background: var(--_audio-knob-color); }
-/* The range is the accessible hit target. The painted rail and its thumb
-   share the same measured coordinate system used by pointer scrubbing. */
+/* The range is the accessible control; the surrounding seek area owns
+   pointer input and shares geometry with the painted rail and thumb. */
 .audio-player__seek { position: absolute; inset: 0; opacity: 0; height: 100%; z-index: 1; }
 .audio-player__progress-rail { position: absolute; inset-inline: min(calc(var(--_audio-knob-size) / 2), 49%); top: 50%; height: var(--_audio-rail-height); border-radius: calc(var(--_audio-rail-height) / 2); transform: translateY(-50%); background: var(--_audio-rail-paint); pointer-events: none; }
 .audio-player__progress-rail::after { content: ''; position: absolute; inset-inline-start: var(--_audio-range-value, 0%); top: 50%; width: var(--_audio-knob-size); height: var(--_audio-knob-size); border-radius: 50%; background: var(--_audio-knob-color); transform: translate(-50%, -50%); }
 .audio-player__seek-area:has(.audio-player__seek:disabled) .audio-player__progress-rail { opacity: var(--audio-disabled-opacity, .45); }
-.audio-player__seek-area[data-dragging] .audio-player__seek { cursor: grabbing; }
+.audio-player__seek-area[data-dragging] { cursor: grabbing; }
 .audio-player__waveform { position: absolute; inset-inline: 0; top: 50%; height: var(--audio-wave-height, 32px); transform: translateY(-50%); pointer-events: none; color: var(--audio-wave-unplayed, var(--_audio-wave)); }
 .audio-player__waveform svg { width: 100%; height: 100%; display: block; fill: currentColor; }
 .audio-player__waveform-played { position: absolute; inset: 0; color: var(--audio-wave-played, var(--audio-accent, var(--_audio-accent))); clip-path: inset(0 calc(100% - var(--_audio-progress, 0%)) 0 0); }
