@@ -152,3 +152,49 @@ test('large reentrant notification batches preserve order and late subscription 
   assert.deepEqual(late,[.3]);
   player.destroy();
 });
+
+test('unchanged source membership reuses the entire lookup on large metadata edits and moves',()=>{
+  const tracks=new Playlist(Array.from({length:10000},(_,i)=>({id:String(i),src:'voice-'+i+'.wav',artwork:'cover-'+i+'.png'})));
+  const metadata=tracks.withUpdatedTrack({...tracks.get('5000'),title:'Edited'});
+  const moved=metadata.withMovedTrack('5000',0);
+  const replaced=moved.withoutTrack('9999').withInsertedTrack(moved.length-1,{id:'new',src:'new.wav',artwork:'new.png'});
+  const changed=replaced.withUpdatedTrack({...replaced.get('5000'),src:'updated.wav',artwork:'updated.png'});
+  const media=new Media();
+  let base='https://example.test/one/';
+  const player=new AudioPlayer(media,()=>base,{playlist:tracks});
+  player.select('5000');media.ready([0,60]);media.currentTime=20;
+  const set=Map.prototype.set;
+  let sourceWrites=0;
+  try{
+    Map.prototype.set=function(key,value){
+      if(value&&typeof value==='object'&&Object.hasOwn(value,'url')&&Object.hasOwn(value,'artworkUrl'))sourceWrites++;
+      return set.call(this,key,value);
+    };
+    player.setPlaylist(metadata);
+    assert.equal(sourceWrites,0);
+    assert.equal(player.state.currentTrack.title,'Edited');
+    assert.equal(player.state.currentTime,20);
+    player.setPlaylist(moved);
+    assert.equal(sourceWrites,0);
+    assert.equal(player.state.currentIndex,0);
+    assert.equal(player.state.currentTime,20);
+    // Equal length is not sufficient: membership must be checked.
+    player.setPlaylist(replaced);
+    assert.equal(sourceWrites,10000);
+    player.select('new');
+    assert.equal(player.state.currentSource,'https://example.test/one/new.wav');
+    assert.equal(player.state.currentArtwork,'https://example.test/one/new.png');
+    assert.throws(()=>player.select('9999'),RangeError);
+    player.select('5000');
+    sourceWrites=0;
+    player.setPlaylist(changed);
+    assert.equal(sourceWrites,10000);
+    assert.equal(player.state.currentSource,'https://example.test/one/updated.wav');
+    assert.equal(player.state.currentArtwork,'https://example.test/one/updated.png');
+    // Matching original fields cannot be reused under a different base.
+    sourceWrites=0;base='https://example.test/two/';player.setPlaylist(changed);
+    assert.equal(sourceWrites,10000);
+    assert.equal(player.state.currentSource,'https://example.test/two/updated.wav');
+    assert.equal(player.state.currentArtwork,'https://example.test/two/updated.png');
+  }finally{Map.prototype.set=set;player.destroy();}
+});

@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const mutants=[
+  ['player.js','rebuild the source lookup for unchanged membership and metadata','}))return previous;','})){}'],
+  ['player.js','reuse a same-size source lookup without verifying all source fields','return cached!==undefined && cached.src===track.src && cached.artwork===track.artwork;','return true;'],
   ['player.js','reuse sources across a changed base','sameBase?this.#urls:undefined','this.#urls'],
   ['player.js','reuse a replaced audio URL','cached && cached.src===track.src?cached.url','cached?cached.url'],
   ['player.js','skip updated artwork validation','cached.artworkUrl:resolveMediaUrl(track.artwork,base);','cached.artworkUrl:track.artwork;'],

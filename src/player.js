@@ -36,6 +36,13 @@ function repeatMode(value) { if (value !== 'off' && value !== 'one' && value !==
 /** @param {Playlist} playlist @param {string} base @param {Map<string,TrackSource>} [previous] */
 function sources(playlist, base, previous) {
   if (!(playlist instanceof Playlist)) throw new TypeError('Expected a Playlist');
+  // The lookup does not depend on playlist order. An immutable playlist
+  // edit can therefore reuse the entire private lookup when membership
+  // and all source fields are unchanged and the base was already checked.
+  if(previous && previous.size===playlist.length && playlist.tracks.every(track=>{
+    const cached=previous.get(track.id);
+    return cached!==undefined && cached.src===track.src && cached.artwork===track.artwork;
+  }))return previous;
   /** @type {Map<string,TrackSource>} */
   const urls = new Map();
   for (const track of playlist) {
