@@ -818,11 +818,14 @@ test('scrub invalidates a disappeared native range before its notification on pr
       const plays=media.plays.length;
       let writes=0,time=media.currentTime;
       Object.defineProperty(media,'currentTime',{get:()=>time,set:value=>{writes++;time=value;}});
-      const result=action==='preview'?scrub.preview(35):scrub[action]();
-      // Settle an unexpected extra play before asserting so mutants cannot
-      // turn this regression into an unresolved test promise.
-      if(media.plays.length>plays)media.plays.at(-1).resolve();
-      await result;
+      if(action==='preview')assert.doesNotThrow(()=>scrub.preview(35));
+      else {
+        const result=scrub[action]();
+        // Settle an unexpected extra play before asserting so mutants cannot
+        // turn this regression into an unresolved test promise.
+        if(media.plays.length>plays)media.plays.at(-1).resolve();
+        await assert.doesNotReject(result);
+      }
       assert.equal(scrub.active,false,action+' failed='+failed);
       assert.equal(player.state.scrubTime,null);
       assert.equal(media.plays.length,plays);
