@@ -158,3 +158,65 @@ test('late fetch rejection is consumed after cancellation',async t=>{
   await observed;await new Promise(resolve=>setImmediate(resolve));
   assert.equal(first,reason);
 });
+
+test('a queued stream failure does not replace the caller abort reason',async t=>{
+  let started,controller;
+  const reading=new Promise(resolve=>{started=resolve;});
+  const body=new ReadableStream({
+    start(c){controller=c;},
+    pull(){started();return new Promise(()=>{});}
+  },{highWaterMark:0});
+  environment(t,async()=>new Response(body),()=>assert.fail('aborted input must not decode'));
+  const abort=new AbortController(),reason=new Error('caller canceled read');
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const rejected=assert.rejects(pending,error=>error===reason);
+  await reading;
+  assert.equal(body.locked,true);
+  controller.error(new TypeError('native read failed'));
+  abort.abort(reason);
+  await rejected;
+  assert.equal(body.locked,false);
+});
+
+test('a stream failure without cancellation is propagated unchanged and releases its lock',async t=>{
+  let started,controller;
+  const reading=new Promise(resolve=>{started=resolve;});
+  const body=new ReadableStream({
+    start(c){controller=c;},
+    pull(){started();return new Promise(()=>{});}
+  },{highWaterMark:0});
+  environment(t,async()=>new Response(body),()=>assert.fail('failed input must not decode'));
+  const abort=new AbortController(),reason=new TypeError('native stream failed');
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const rejected=assert.rejects(pending,error=>error===reason);
+  await reading;
+  assert.equal(body.locked,true);
+  controller.error(reason);
+  await rejected;
+  assert.equal(abort.signal.aborted,false);
+  assert.equal(body.locked,false);
+});
+
+test('canceling an in-flight read does not await a stalled stream cancel algorithm',async t=>{
+  let started,finishCancel,canceled=0;
+  const reading=new Promise(resolve=>{started=resolve;});
+  const cancellation=new Promise(resolve=>{finishCancel=resolve;});
+  const body=new ReadableStream({
+    pull(){started();return new Promise(()=>{});},
+    cancel(){canceled++;return cancellation;}
+  },{highWaterMark:0});
+  environment(t,async()=>new Response(body),()=>assert.fail('aborted input must not decode'));
+  const abort=new AbortController(),reason=new Error('cancel stalled stream');
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const observed=pending.then(()=>null,error=>error);
+  await reading;
+  abort.abort(reason);
+  let timer;
+  const result=await Promise.race([observed,new Promise(resolve=>{timer=setTimeout(()=>resolve('timeout'),100);})]);
+  clearTimeout(timer);
+  finishCancel();
+  await observed;
+  assert.equal(result,reason);
+  assert.equal(canceled,1);
+  assert.equal(body.locked,false);
+});
