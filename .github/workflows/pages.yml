@@ -7,21 +7,19 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: read
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -42,6 +40,41 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site
+
+  deploy:
+    # Let the upload job complete before deploy-pages queries artifact metadata.
+    # This also keeps publishing credentials out of the build/test job.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+      actions: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Verify the artifact is visible to the Actions API
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Upload success can precede REST artifact visibility. Wait only
+          # for this run's non-expired Pages artifact, with a bounded retry.
+          for attempt in $(seq 1 10); do
+            if count="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?name=github-pages" --jq '[.artifacts[] | select(.name == "github-pages" and (.expired | not))] | length')"; then
+              if [ "$count" = 1 ]; then exit 0; fi
+              if [ "$count" -gt 1 ]; then
+                echo "::error::Multiple active Pages artifacts in this run"
+                exit 1
+              fi
+            fi
+            if [ "$attempt" -lt 10 ]; then sleep 5; fi
+          done
+          echo "::error::Uploaded Pages artifact did not become visible"
+          exit 1
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
