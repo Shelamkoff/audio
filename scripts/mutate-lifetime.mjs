@@ -37,10 +37,11 @@ try{
     copyFileSync(join(root,'src',name),join(workspace,'src',name));
   }
   copyFileSync(join(root,'scripts/check-core-lifetime.mjs'),join(workspace,'scripts/check-core-lifetime.mjs'));
+  copyFileSync(join(root,'scripts/check-decode-lifetime.mjs'),join(workspace,'scripts/check-decode-lifetime.mjs'));
   const player=join(workspace,'src/player.js');
   const original=readFileSync(player,'utf8');
   const env={...process.env};delete env.NODE_V8_COVERAGE;delete env.NODE_OPTIONS;
-  const run=()=>spawnSync(process.execPath,['--expose-gc','scripts/check-core-lifetime.mjs'],
+  const run=(scenario='check-core-lifetime.mjs')=>spawnSync(process.execPath,['--expose-gc',join('scripts',scenario)],
     {cwd:workspace,env,encoding:'utf8',timeout:15000,maxBuffer:2*1024*1024});
   const baseline=run();
   if(baseline.error||baseline.status!==0)throw Error('Unmutated GC check must pass:\n'+(baseline.error??baseline.stdout+baseline.stderr));
@@ -67,6 +68,23 @@ try{
       console.error('UNCONFIRMED: '+mutation.label+'\n'+(result.error??output.slice(0,2400)));
     }
   }
-  console.log('Curated lifetime mutants: '+killed+'/'+mutations.length+' killed.');
-  if(killed!==mutations.length)process.exitCode=1;
+  const decodeBaseline=run('check-decode-lifetime.mjs');
+  if(decodeBaseline.error||decodeBaseline.status!==0)throw Error('Unmutated decode GC check must pass:\n'+(decodeBaseline.error??decodeBaseline.stdout+decodeBaseline.stderr));
+  console.log(decodeBaseline.stdout.trim());
+  const loader=join(workspace,'src/waveform-loader.js');
+  const originalLoader=readFileSync(loader,'utf8');
+  const from='observeAbortable(promise,callbacks);';
+  const to='promise.then(value=>{cleanup();resolve(value);},error=>{cleanup();reject(error);});';
+  if(originalLoader.split(from).length!==2)throw Error('Nonunique decoder retention mutation');
+  writeFileSync(loader,originalLoader.replace(from,to));
+  let decodeMutant;
+  try{decodeMutant=run('check-decode-lifetime.mjs');}finally{writeFileSync(loader,originalLoader);}
+  const decodeOutput=decodeMutant.stdout+'\n'+decodeMutant.stderr;
+  if(!decodeMutant.error&&decodeMutant.status===1&&decodeOutput.includes('ERR_ASSERTION')&&
+    decodeOutput.includes('Retained aborted decoder signals: 100/100; host payloads: 100/100')){
+    killed++;console.log('KILLED: retain aborted waveform signal in native decoder reaction (100 signals and host payloads)');
+  }else console.error('UNCONFIRMED: decoder retention\n'+(decodeMutant.error??decodeOutput.slice(0,2400)));
+  const total=mutations.length+1;
+  console.log('Curated lifetime mutants: '+killed+'/'+total+' killed.');
+  if(killed!==total)process.exitCode=1;
 }finally{rmSync(workspace,{recursive:true,force:true});}

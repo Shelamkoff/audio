@@ -8,13 +8,31 @@ function positiveInteger(value, name) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new TypeError('Invalid ' + name);
 }
 
+/**
+ * Keep pending native decoder/read reactions independent of the wrapper,
+ * caller signal and abort reason. They may outlive cancellation indefinitely.
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {{resolve:((value:T)=>void)|null,reject:((error:unknown)=>void)|null}} callbacks
+ */
+function observeAbortable(promise,callbacks) {
+  void promise.then(value=>callbacks.resolve?.(value),error=>callbacks.reject?.(error));
+}
+
 /** @template T @param {Promise<T>} promise @param {AbortSignal|undefined} signal @returns {Promise<T>} */
 function abortable(promise, signal) {
   if (!signal) return promise;
+  /** @type {{resolve:((value:T)=>void)|null,reject:((error:unknown)=>void)|null}} */
+  const callbacks={resolve:null,reject:null};
   return new Promise((resolve, reject) => {
-    const cleanup = () => signal.removeEventListener('abort', abort);
-    const abort = () => { cleanup(); reject(signal.reason); };
-    promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+    const cleanup = () => {
+      callbacks.resolve=null;callbacks.reject=null;
+      signal.removeEventListener('abort', abort);
+    };
+    const abort = () => callbacks.reject?.(signal.reason);
+    callbacks.resolve=value=>{cleanup();resolve(value);};
+    callbacks.reject=error=>{cleanup();reject(error);};
+    observeAbortable(promise,callbacks);
     if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
   });
 }
