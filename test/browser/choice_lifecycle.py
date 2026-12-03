@@ -44,6 +44,30 @@ with sync_playwright() as playwright:
       window.choiceClosed=()=>c.trigger.getAttribute('aria-expanded')==='false'&&!c.trigger.hasAttribute('aria-activedescendant')&&pendingFrames.size===0;
     }''', source)
 
+    # The second primary press must not give native button-focus policy a
+    # chance to close the popup before click toggles it. Verify the default
+    # is canceled only while open, and verify an actual two-click sequence.
+    for fallback in (False, True):
+        page.evaluate('''fallback=>{
+          const original=HTMLElement.prototype.showPopover;
+          try{if(fallback)HTMLElement.prototype.showPopover=undefined;reset();}
+          finally{HTMLElement.prototype.showPopover=original;}
+        }''', fallback)
+        control=page.get_by_role('combobox', name='Selection')
+        assert page.evaluate("c.trigger.dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true,cancelable:true}))")
+        control.click()
+        assert page.evaluate("c.trigger.getAttribute('aria-expanded')==='true'&&c.trigger.matches(':focus')")
+        assert page.evaluate("!c.trigger.dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true,cancelable:true}))")
+        assert page.evaluate("c.trigger.dispatchEvent(new MouseEvent('mousedown',{button:2,bubbles:true,cancelable:true}))")
+        control.click()
+        assert page.evaluate('choiceClosed()&&selected.length===0')
+        control.click()
+        page.evaluate("document.querySelector('#outside').focus()")
+        assert page.evaluate('choiceClosed()&&selected.length===0')
+        page.evaluate('c.destroy()')
+    page.evaluate('reset()')
+    print('PASS: primary trigger activation preserves focus until click closes the menu')
+
     if page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"):
         # A host is allowed to cancel beforetoggle. A hidden panel may not
         # publish an expanded combobox or create an active descendant.

@@ -50,6 +50,8 @@ MUTANTS = (
     (INTEGRATION, 'view.js', 'ignore artwork-only rebasing when the track identity survives',
      'if (url!==artworkUrl) { artworkUrl=url;',
      'if (url!==artworkUrl && previousState?.currentTrack!==track) { artworkUrl=url;'),
+    (CHOICE, 'view-choice.js', 'allow native primary press to blur the open trigger',
+     "if(opened&&event.button===0)event.preventDefault();", ''),
     (CHOICE, 'view-choice.js', 'expand ARIA after native opening is canceled',
      "if(openingCancelled||!canOpen()||!trigger.matches(':focus')||(topLayer&&!panel.matches(':popover-open')))return;",
      "if(openingCancelled||!canOpen()||!trigger.matches(':focus'))return;"),

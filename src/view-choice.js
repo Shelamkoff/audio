@@ -212,6 +212,11 @@ export function createChoice(doc,label,onSelect) {
     // update during that event supersedes a tentative selection.
     if(choice&&startingRevision===revision&&choice.value!==value&&!disposed&&!trigger.disabled)onSelect(choice.value);
   }
+  // Some platforms (notably macOS WebKit) do not focus buttons on
+  // mouse activation. Pressing the already focused trigger can blur it
+  // before click, closing the popup and letting click reopen it.
+  // Keep focus until the existing click handler performs the toggle.
+  trigger.addEventListener('mousedown',event=>{if(opened&&event.button===0)event.preventDefault();},events);
   trigger.addEventListener('click',()=>{if(opened)close();else open();},events);
   trigger.addEventListener('blur',close,events);
   trigger.addEventListener('keydown',event=>{
