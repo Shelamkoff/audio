@@ -96,9 +96,7 @@ async function readUrl(url, maxBytes, signal) {
     }
   } catch (error) {
     void reader.cancel().catch(() => {});
-    // A native read can reject before the abort callback is dispatched or
-    // before its continuation runs. Preserve the authoritative abort reason.
-    signal?.throwIfAborted();
+    // The public loader boundary reconciles the error with cancellation.
     throw error;
   } finally {
     signal?.removeEventListener('abort',abort);

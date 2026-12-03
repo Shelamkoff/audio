@@ -63,8 +63,6 @@ const mutants=[
   ['waveform-loader.js','ignore declared content length',"Number(response.headers.get('content-length')) > maxBytes","false"],
   ['waveform-loader.js','drop byte offset during response collection','buffer.set(value,length);','buffer.set(value,0);'],
   ['waveform-loader.js','do not cancel an in-flight response read','const abort = () => { void reader.cancel(signal?.reason).catch(() => {}); };','const abort = () => {};'],
-  ['waveform-loader.js','replace the caller abort reason with a queued read rejection',
-    'signal?.throwIfAborted();\n    throw error;\n  } finally {','throw error;\n  } finally {'],
   ['waveform-loader.js','do not release the reader lock','reader.releaseLock();',''],
   ['waveform-loader.js','ignore decoded duration limit','audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>maxSamples'],
   ['waveform-loader.js','ignore channel count in decoded sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length>maxSamples'],

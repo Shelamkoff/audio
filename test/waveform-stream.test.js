@@ -136,9 +136,13 @@ test('abort between fetch fulfillment and response consumption wins over HTTP va
   environment(t,()=>native,()=>assert.fail('aborted input must not decode'));
   const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
   const rejected=assert.rejects(pending,error=>error===reason);
-  respond(new Response(body,{status:206,headers:{'content-length':'10001'}}));
+  const response=new Response(body,{status:206,headers:{'content-length':'10001'}});
+  let statusReads=0;
+  Object.defineProperty(response,'status',{get(){statusReads++;return 206;}});
+  respond(response);
   queueMicrotask(()=>abort.abort(reason));
   await rejected;
+  assert.equal(statusReads,0,'a canceled response must be discarded before HTTP validation');
   assert.equal(canceled,1);
   assert.equal(body.locked,false);
 });
