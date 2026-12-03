@@ -214,8 +214,13 @@ test('abort callback can supply peaks or change the selected source before new w
       if(t.id==='a'){
         signal.addEventListener('abort',()=>{
           if(mode==='destroy')player.destroy();
-          else player.setPlaylist(player.state.playlist.withUpdatedTrack(track('b',
-            mode==='peaks'?{waveform:[.7]}:{src:'/new-b.wav'})));
+          else {
+            player.setPlaylist(player.state.playlist.withUpdatedTrack(track('b',
+              mode==='peaks'?{waveform:[.7]}:{src:'/new-b.wav'})));
+            // A changed active URL intentionally selects the first occurrence.
+            // Choose the updated occurrence explicitly within this callback.
+            if(mode==='source')player.select('b');
+          }
         },{once:true});
         return first.promise;
       }
