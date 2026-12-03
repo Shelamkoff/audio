@@ -22,6 +22,7 @@ const mutants=[
   ['player.js','clear buffering on stale canplay',"type==='canplay' && media.readyState>=3","type==='canplay'"],
   ['player.js','keep playing intent after a native pause',"this.#intent=false; this.#buffering=false; this.#status='paused'; }","this.#buffering=false; this.#status='paused'; }"],
   ['player.js','allow ended or progress to precede an already present native error','if (media.error) {','if (type === \'error\' && media.error) {'],
+  ['player.js','skip native failure reconciliation during public state publication','if(active && media.error) {','if(false) {'],
   ['player.js','publish a new error snapshot for duplicate native failures',"if(this.#error?.code!==reason.code || this.#status!=='error')this.#error=reason;",'this.#error=reason;'],
   ['player.js','ignore an undelivered native failure on explicit retry',"if (this.#status === 'error' || media.error) this.#load(this.#selected);","if (this.#status === 'error') this.#load(this.#selected);"],
   ['player.js','prefer play rejection over native failure','const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);','const reason = error ?? (nativeError ? nativeFailure(nativeError.code) : nativeFailure(1));'],

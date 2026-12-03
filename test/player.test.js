@@ -651,3 +651,69 @@ test('explicit play retries an already failed native resource before its error e
   assert.equal(player.state.error,null);
   player.destroy();
 });
+
+test('public settings and metadata commands publish an already present native failure before its event',async()=>{
+  for(const mode of ['volume','metadata','pause']){
+    const {player,media}=setup();
+    media.ready();await start(player,media);
+    const seen=[];player.subscribe(state=>seen.push(state));
+    media.error={code:2};media.seeking=true;
+    if(mode==='volume')player.setVolume(.5);
+    else if(mode==='metadata')player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,title:'Edited'}));
+    else player.pause();
+    assert.equal(player.state.status,'error',mode);
+    assert.equal(player.state.error.code,'network');
+    assert.equal(player.state.seeking,false);
+    assert.equal(player.state.buffering,false);
+    assert.equal(player.state.playPending,false);
+    assert.equal(player.state.currentTrack.id,'a');
+    assert.equal(seen.length,1);
+    assert.equal(seen[0],player.state);
+    if(mode==='volume')assert.equal(player.state.volume,.5);
+    if(mode==='metadata')assert.equal(player.state.currentTrack.title,'Edited');
+    const before=player.state;
+    media.fire('error');
+    assert.equal(player.state,before);
+    assert.equal(seen.length,1);
+    await player.next();
+    assert.equal(media.plays.length,1,'failure must clear playback intent');
+    assert.equal(player.state.currentTrack.id,'b');
+    player.destroy();
+  }
+});
+
+test('public commands reconcile undelivered native errors during pending play and scrub',async()=>{
+  const {player,media}=setup();media.ready();
+  const pending=player.play();
+  media.error={code:3};
+  player.setMuted(true);
+  await assert.rejects(pending,{name:'EncodingError'});
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.playPending,false);
+  assert.equal(player.state.muted,true);
+  media.plays[0].resolve();await flush();
+  const retry=player.play();media.ready();media.plays.at(-1).resolve();await retry;
+  const scrub=player.beginScrub();scrub.preview(10);
+  media.error={code:2};player.setRepeat('all');
+  assert.equal(scrub.active,false);
+  assert.equal(player.state.scrubTime,null);
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.repeat,'all');
+  await scrub.commit();
+  assert.equal(media.plays.length,2);
+  assert.equal(media.currentTime,0);
+  player.destroy();
+});
+
+test('explicit pause still supersedes a pending play even when a native failure is not yet delivered',async()=>{
+  const {player,media}=setup();media.ready();
+  const pending=player.play();
+  media.error={code:2};
+  player.pause();
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.error.code,'network');
+  assert.equal(player.state.playPending,false);
+  media.plays[0].reject(new DOMException('late','AbortError'));await flush();
+  player.destroy();
+});

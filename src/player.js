@@ -223,6 +223,16 @@ export class AudioPlayer {
     const media = this.#media;
     const track = this.#selected === null ? null : this.#playlist.get(this.#selected);
     const active = media !== null && track !== null;
+    // Public commands can run between a native failure and its queued
+    // error event. Reconcile the actual resource before every publication,
+    // not only when a media event happens to expose it.
+    if(active && media.error) {
+      const pending=this.#pending; this.#pending=null; this.#clearScrub(); this.#intent=false; this.#buffering=false;
+      const reason=nativeFailure(media.error.code);
+      if(this.#error?.code!==reason.code || this.#status!=='error')this.#error=reason;
+      this.#status='error';
+      if(pending){pending.reaction.settle=null;pending.reject(asException(reason));}
+    }
     const duration = active ? effectiveDuration(media) : NaN;
     /** @type {PlayerState} */
     const next = Object.freeze({
@@ -491,11 +501,6 @@ export class AudioPlayer {
     // queued event exposed it first. In particular, never advance or
     // repeat a failed resource on an ended event preceding its error event.
     if (media.error) {
-      const pending=this.#pending; this.#pending=null; this.#clearScrub(); this.#intent=false; this.#buffering=false;
-      const reason=nativeFailure(media.error.code);
-      if(this.#error?.code!==reason.code || this.#status!=='error')this.#error=reason;
-      this.#status='error';
-      if(pending){pending.reaction.settle=null;pending.reject(asException(reason));}
       this.#emit();return;
     }
     if(this.#scrub) {
