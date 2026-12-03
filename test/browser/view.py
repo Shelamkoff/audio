@@ -1,11 +1,11 @@
-"""Offline DOM view integration checks with real browser media."""
-import base64
+"""DOM view integration checks with real seekable HTTP audio."""
 import io
 import os
 from pathlib import Path
 import wave
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 from launch import launch_browser
+from media_server import serve_wav
 
 root = Path(__file__).resolve().parents[2]
 files = {name: (root / 'src' / name).read_text() for name in (
@@ -18,14 +18,15 @@ with wave.open(fixture, 'wb') as audio:
     audio.setframerate(8000)
     audio.writeframes(bytes(8000 * 2 * 10))
 
-with sync_playwright() as playwright:
+with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     browser = launch_browser(playwright)
     page = browser.new_page(viewport={'width': 360, 'height': 850})
     page_errors = []
     page.on('pageerror', lambda error: page_errors.append(str(error)))
+    page.goto(base + '/', timeout=10000)
     page.set_content('<main id="first"><p id="keep">Host content</p></main><main id="second"></main>')
     page.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
-    page.evaluate(r'''async ({files, wav}) => {
+    page.evaluate(r'''async ({files}) => {
       const urls = {};
       for (const [name, source] of Object.entries(files)) {
         const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
@@ -33,7 +34,7 @@ with sync_playwright() as playwright:
       }
       const {Playlist, createAudioPlayer} = await import(urls['index.js']);
       const {mountAudioPlayer} = await import(urls['view.js']);
-      const src = URL.createObjectURL(new Blob([Uint8Array.from(atob(wav), c=>c.charCodeAt(0))],{type:'audio/wav'}));
+      const src = new URL('/voice.wav',location.href).href;
       window.src = src;
       window.player = createAudioPlayer({playlist:new Playlist([
         {id:'a',src,title:'<img src=x onerror=alert(1)>',artist:'First artist'},
@@ -41,10 +42,10 @@ with sync_playwright() as playwright:
       ])});
       window.v1 = mountAudioPlayer(document.querySelector('#first'), player, {layout:'playlist'});
       window.v2 = mountAudioPlayer(document.querySelector('#second'), player, {layout:'compact',labels:{errorUnsupported:'Audio format unavailable',errorDecode:'Audio format unavailable'}});
-    }''', {'files':files, 'wav':base64.b64encode(fixture.getvalue()).decode()})
+    }''', {'files':files})
     first = page.locator('#first')
     second = page.locator('#second')
-    page.wait_for_function("player.state.status==='ready'")
+    page.wait_for_function("player.state.status==='ready' && Math.abs(player.state.duration-10)<.1 && player.state.seekable.some(r=>r.start<=.1 && r.end>=9.9)", timeout=10000)
     assert first.locator('.audio-player__track').count() == 2
     assert second.locator('.audio-player__track').count() == 0
     assert first.get_by_text('<img src=x onerror=alert(1)>', exact=True).count() == 2
@@ -117,7 +118,7 @@ with sync_playwright() as playwright:
     assert second.get_by_role('status').inner_text()=='Audio format unavailable'
     page.evaluate('player.destroy();URL.revokeObjectURL(invalidSrc)')
     assert second.get_by_role('button', name='Play', exact=True).is_disabled()
-    page.evaluate('v2.destroy();URL.revokeObjectURL(src)')
+    page.evaluate('v2.destroy()')
     assert second.locator('.audio-player').count() == 0
     assert not page_errors, page_errors
     print('PASS: view playback, two layouts, two views, accessible controls, safe text, stable rows, theme layout, independent teardown')
