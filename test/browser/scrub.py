@@ -144,6 +144,8 @@ with sync_playwright() as playwright:
     assert page.evaluate("writes.length===1 && writes[0].paused && plays===beforePlays && player.state.status==='paused'")
     assert abs(page.evaluate('player.state.currentTime')-3)<.2
     # Escape cancels a real drag without committing, even after pointerup.
+    # An enclosing editor/dialog must not receive the consumed Escape key.
+    page.evaluate("window.hostEscapes=0;document.addEventListener('keydown',event=>{if(event.key==='Escape')hostEscapes++;})")
     compact.get_by_role('button',name='Play',exact=True).click()
     page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
     page.evaluate('writes.length=0;window.beforePlays=plays')
@@ -151,7 +153,10 @@ with sync_playwright() as playwright:
     page.mouse.move(box['x']+box['width']*.8,y,steps=10)
     page.keyboard.press('Escape');page.mouse.up()
     page.wait_for_function("player.state.status==='playing' && player.state.scrubTime===null")
-    assert page.evaluate('writes.length===0 && plays===beforePlays+1')
+    assert page.evaluate('writes.length===0 && plays===beforePlays+1 && hostEscapes===0')
+    # Once the gesture ends, Escape belongs to the host again.
+    page.keyboard.press('Escape')
+    assert page.evaluate('hostEscapes===1')
     compact.get_by_role('button',name='Pause',exact=True).click()
     # Keyboard cue is retained, no rectangular outline.
     seek=compact.get_by_role('slider',name='Seek');seek.focus();page.keyboard.press('Home')
@@ -172,7 +177,7 @@ with sync_playwright() as playwright:
     seek.focus();page.evaluate('writes.length=0;window.beforePlays=plays')
     page.keyboard.down('ArrowRight');page.keyboard.press('Escape');page.keyboard.up('ArrowRight')
     page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
-    assert page.evaluate('writes.length===0 && plays===beforePlays+1 && player.state.scrubTime===null')
+    assert page.evaluate('writes.length===0 && plays===beforePlays+1 && player.state.scrubTime===null && hostEscapes===1')
     compact.get_by_role('button',name='Pause',exact=True).click()
     # Focus loss cancels a held seek key; stale keyup cannot seek or play.
     seek.focus();page.evaluate('writes.length=0;window.beforePlays=plays')

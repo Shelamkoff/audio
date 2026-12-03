@@ -425,7 +425,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
   seek.addEventListener('input',()=>{if(!gesture)run(()=>player.seek(seek.valueAsNumber));},eventOptions);
   seek.addEventListener('keydown',event=>{
     delete seekArea.dataset.pointer;
-    if(event.key==='Escape'&&gesture){event.preventDefault();finishGesture(false);return;}
+    // Escape belongs to the active scrub, not an enclosing editor/dialog.
+    if(event.key==='Escape'&&gesture){event.preventDefault();event.stopPropagation();finishGesture(false);return;}
     if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const min=Number(seek.min), max=Number(seek.max), value=seek.valueAsNumber;
     let target;
