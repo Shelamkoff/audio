@@ -35,6 +35,8 @@ MUTANTS = (
      'if(node.textContent!==value)node.textContent=value;', 'node.textContent=value;'),
     (VIEW, 'view.js', 'allow native range to compete with managed pointer gestures',
      "seek.style.pointerEvents='none';", ''),
+    (VIEW, 'view.js', 'inspect all retained row metadata on each playlist edit',
+     "if(row.track===null || (row.track.title||text.untitled)!==name || (row.track.artist||'')!==artist)", 'if(true)'),
     (VIEW, 'view.js', 'do not synchronize the shared seek position',
      'if(seek.valueAsNumber!==seekValue)seek.value=String(seekValue);', ''),
     (VIEW, 'view-graphics.js', 'rebuild waveform for equal sample values',

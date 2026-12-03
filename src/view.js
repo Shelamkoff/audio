@@ -3,6 +3,7 @@ import { createChoice } from './view-choice.js';
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./player.js').PlayerState} PlayerState */
+/** @typedef {import('./playlist.js').Track} Track */
 /** @typedef {import('./player.js').ScrubSession} ScrubSession */
 /** @typedef {import('./player.js').RepeatMode} RepeatMode */
 /** @typedef {{play:string,pause:string,previous:string,next:string,seek:string,buffered:string,volume:string,mute:string,unmute:string,rate:string,repeat:string,repeatOff:string,repeatAll:string,repeatOne:string,shuffle:string,playlist:string,empty:string,untitled:string,live:string,loading:string,buffering:string,error:string,region:string,more:string,errorAborted:string,errorNetwork:string,errorDecode:string,errorUnsupported:string,errorNotAllowed:string,errorUnknown:string}} PlayerLabels */
@@ -151,7 +152,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const list=element('ol','audio-player__list'); list.setAttribute('aria-label',text.playlist); playlist.append(listHeading,list);
   root.append(primary,settings,status); if (layout==='playlist') root.append(playlist);
   const abort=new (doc.defaultView?.AbortController ?? AbortController)(); const eventOptions={signal:abort.signal};
-  /** @type {Map<string,{item:HTMLLIElement,button:HTMLButtonElement,icon:HTMLSpanElement,name:HTMLSpanElement,author:HTMLSpanElement,time:HTMLSpanElement,label:string}>} */ const rows=new Map();
+  /** @type {Map<string,{item:HTMLLIElement,button:HTMLButtonElement,icon:HTMLSpanElement,name:HTMLSpanElement,author:HTMLSpanElement,time:HTMLSpanElement,label:string,track:Track|null}>} */ const rows=new Map();
   /** @type {PlayerState|null} */ let previousState=null;
   /** @type {string|null} */ let artworkUrl=null;
   /** @type {string|null} */ let selectedId=null;
@@ -272,16 +273,22 @@ export function mountAudioPlayer(holder, player, options = {}) {
         const author=element('span','audio-player__track-artist'); label.append(name,author);
         const time=element('span','audio-player__track-time'); time.hidden=true;
         control.append(icon,label,time); item.append(control);
-        row={item,button:control,icon,name,author,time,label:''}; rows.set(track.id,row);
+        row={item,button:control,icon,name,author,time,label:'',track:null}; rows.set(track.id,row);
       }
       retained?.add(track.id);
-      const name=track.title||text.untitled, artist=track.artist||'';
-      if (row.name.textContent!==name) row.name.textContent=name;
-      if (row.author.textContent!==artist) row.author.textContent=artist;
-      setHidden(row.author,!artist);
-      row.label=artist?name+' — '+artist:name;
-      const current=state.currentTrack?.id===track.id;
-      syncRow(track.id,current,current&&(state.status==='playing'||state.playPending),state.duration);
+      // Canonical immutable track records survive playlist edits and moves.
+      // Do not touch the DOM of retained rows with unchanged metadata. The
+      // selected/previously selected rows are synchronized by update().
+      if(row.track!==track) {
+        const name=track.title||text.untitled, artist=track.artist||'';
+        if(row.track===null || (row.track.title||text.untitled)!==name || (row.track.artist||'')!==artist) {
+          setText(row.name,name);setText(row.author,artist);setHidden(row.author,!artist);
+          row.label=artist?name+' — '+artist:name;
+          const current=state.currentTrack?.id===track.id;
+          syncRow(track.id,current,current&&(state.status==='playing'||state.playPending),state.duration);
+        }
+        row.track=track;
+      }
       ordered?.push(row.item);
     }
     if (ordered&&retained) {

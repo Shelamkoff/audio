@@ -188,6 +188,30 @@ with sync_playwright() as playwright:
       const next=root.querySelector('.audio-player__waveform > svg rect');
       return bar!==next&&Math.abs(Number(next.getAttribute('height'))-75.2)<.01;
     }'''), 'changed waveform not rendered'
+    # Retained immutable rows must not read DOM attributes on metadata edits
+    # or moves. Count the reads, not just mutations (which miss no-op reads).
+    reset()
+    unchanged=page.evaluate('''()=>{
+      const b=row('b'),c=row('c'),a=row('a');
+      const original=b.getAttribute;let reads=0;
+      b.getAttribute=function(name){reads++;return original.call(this,name);};
+      try{
+        player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.playlist.get('c'),title:'Renamed',artist:'Author'}));
+        const metadata=row('c')===c&&c.querySelector('.audio-player__track-title').textContent==='Renamed'&&
+          c.querySelector('.audio-player__track-artist').textContent==='Author'&&
+          c.getAttribute('aria-label')==='Play: Renamed — Author';
+        player.setPlaylist(player.state.playlist.withMovedTrack('b',0));
+        const moved=root.querySelector('.audio-player__list').firstElementChild.contains(b)&&row('a')===a;
+        player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.playlist.get('b'),waveform:[.8,.1]}));
+        return {reads,metadata,moved};
+      }finally{b.getAttribute=original;}
+    }''')
+    assert unchanged=={'reads':0,'metadata':True,'moved':True}, unchanged
+    page.evaluate("player.select('b')")
+    assert page.evaluate("row('b').getAttribute('aria-current')==='true'&&!row('a').hasAttribute('aria-current')")
+    page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,title:'Selected',artist:''}))")
+    assert page.evaluate("row('b').getAttribute('aria-label')==='Play: Selected'&&row('b').querySelector('.audio-player__track-artist').hidden")
+    print('PASS: unchanged and waveform-only rows avoid metadata DOM reads; selection and labels remain synchronized')
     print('PASS: stable DOM during 100 previews:',records)
     page.evaluate('player.destroy();URL.revokeObjectURL(src)')
     assert not errors, errors
