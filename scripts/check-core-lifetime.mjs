@@ -24,6 +24,7 @@ const cases=[];
 // A provider is not required to cooperate with AbortSignal for publication
 // to be suppressed and the library's own references to be detached.
 const promises=[];
+const nativePromises=[];
 const kept=[];
 function record(label,player,media,handle){
   cases.push({label,player:new WeakRef(player),media:new WeakRef(media)});
@@ -60,6 +61,22 @@ async function createCases(){
     player.destroy();assert.equal(signal.aborted,true);assert.equal(media.listeners.size,0);
     record('disposed binding with pending provider',player,media,off);
   }
+  for(let i=0;i<100;i++){
+    const {player,media}=create();
+    let resolve,reject;
+    const native=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+    nativePromises.push({native,resolve,reject});
+    media.play=()=>{media.paused=false;return native;};
+    const request=player.play();
+    // Attach the rejection observer before synchronously canceling.
+    const rejected=assert.rejects(request,{name:i%3===2?'NetworkError':'AbortError'});
+    if(i%3===0)player.pause();
+    else if(i%3===1)player.destroy();
+    else{media.error={code:2};media.dispatchEvent(new Event('progress'));}
+    await rejected;
+    player.destroy();assert.equal(media.listeners.size,0);
+    record('superseded pending native play',player,media,null);
+  }
 }
 await createCases();
 // Do not retain loop-local values or call WeakRef.deref() during GC cycles.
@@ -70,5 +87,9 @@ assert.deepEqual(retained,[],`Retained objects: ${retained.length}/${cases.lengt
 // Keep handles live through the check and exercise their idempotent behavior.
 for(const handle of kept){if(Array.isArray(handle)){handle[0]();await handle[1].commit();await handle[1].cancel();}else if(handle)handle();}
 for(const job of promises)job.resolve([.5]);
+for(let i=0;i<nativePromises.length;i++){
+  const job=nativePromises[i];
+  if(i%2===0)job.resolve();else job.reject(new DOMException('late failure','NotSupportedError'));
+}
 await tick();
-console.log(`PASS: ${cases.length} player/media pairs collectible with ${kept.filter(Boolean).length} retained handles and ${promises.length} pending provider promises`);
+console.log(`PASS: ${cases.length} player/media pairs collectible with ${kept.filter(Boolean).length} retained handles, ${promises.length} pending provider promises and ${nativePromises.length} pending native play promises`);
