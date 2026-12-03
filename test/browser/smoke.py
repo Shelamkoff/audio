@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import wave
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 from launch import launch_browser
 
 root = Path(__file__).resolve().parents[2]
@@ -29,6 +29,8 @@ with sync_playwright() as playwright:
       const nativeLoad=HTMLMediaElement.prototype.load;
       window.loads=0;
       HTMLMediaElement.prototype.load=function(){loads++;return nativeLoad.call(this);};
+      const nativePlay=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){window.lastPlayedMedia=this;return nativePlay.call(this);};
       const urls = {};
       for (const [name, source] of Object.entries(files)) {
         const linked = source.replace(/(from ['"])\.\/(.*?)['"]/g, (_, prefix, dependency) => prefix + urls[dependency] + "'");
@@ -42,12 +44,22 @@ with sync_playwright() as playwright:
       window.create = createAudioPlayer;
       window.player = createAudioPlayer({playlist:new Playlist([{id:'a',src:a},{id:'b',src:b}])});
       window.errors = [];
-      document.querySelector('#go').onclick = () => player.play().catch(e => errors.push(e.name));
+      document.querySelector('#go').onclick = () => player.play().catch(e => errors.push({name:e.name,message:e.message}));
     }''', {'files': files, 'wav': base64.b64encode(fixture.getvalue()).decode()})
     page.wait_for_function("window.player?.state.status === 'ready'", timeout=5000)
     assert page.evaluate('player.state.duration === 2')
     page.click('#go')
-    page.wait_for_function("player.state.status === 'playing' && !player.state.playPending", timeout=5000)
+    try:
+        page.wait_for_function("player.state.status === 'playing' && !player.state.playPending", timeout=5000)
+    except PlaywrightTimeoutError as error:
+        diagnostics = page.evaluate('''() => {
+          const {status,playPending,error,currentTime,duration}=player.state;
+          const media=window.lastPlayedMedia;
+          return {status,playPending,error,currentTime,duration,errors:window.errors,
+            media:media ? {paused:media.paused,readyState:media.readyState,networkState:media.networkState,
+              currentTime:media.currentTime,error:media.error ? {code:media.error.code,message:media.error.message}:null}:null};
+        }''')
+        raise AssertionError(f'Native playback did not start: {diagnostics}; page errors: {page_errors}') from error
     page.evaluate("player.setPlaylist(player.state.playlist.withUpdatedTrack({id:'a',src:a,title:'Updated'}))")
     assert page.evaluate("player.state.currentTrack.title==='Updated' && player.state.status==='playing'")
     page.wait_for_function("player.state.currentTrack.id==='b' && player.state.status==='playing'", timeout=8000)

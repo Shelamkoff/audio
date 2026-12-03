@@ -58,6 +58,16 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.57.0
       - run: python -m playwright install --with-deps "$AUDIO_BROWSER"
+      - name: Configure a virtual audio output for Firefox
+        if: matrix.browser == 'firefox'
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          if ! pactl info >/dev/null 2>&1; then
+            pulseaudio --start --exit-idle-time=-1
+          fi
+          pactl load-module module-null-sink sink_name=audio_ci
+          pactl set-default-sink audio_ci
+          pactl info
       - run: npm run build:pages
       - run: python test/browser/smoke.py
       - run: python test/browser/view.py
