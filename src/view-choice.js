@@ -42,8 +42,14 @@ export function createChoice(doc,label,onSelect) {
     const zoom=panel.currentCSSZoom;
     if(Number.isFinite(zoom)&&zoom>0)return zoom;
     // Older engines may support CSS zoom without exposing currentCSSZoom.
-    // The shipped panel uses border-box sizing and no CSS transform.
-    const width=win?parseFloat(win.getComputedStyle(panel).width):0;
+    // Compare the visual border box with the unzoomed CSS border box.
+    // A host can override box-sizing, and older engines use content-box.
+    const style=win?.getComputedStyle(panel);
+    let width=style?parseFloat(style.width):0;
+    if(style&&style.boxSizing==='content-box') {
+      width+=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+
+        parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth);
+    }
     const ratio=width>0?panel.getBoundingClientRect().width/width:1;
     return Number.isFinite(ratio)&&ratio>0?ratio:1;
   }

@@ -12,10 +12,12 @@ def settle(page):
     page.evaluate('''()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))''')
 
 
-def mount(page, fallback, theme, property_name, scale, legacy=False):
+def mount(page, fallback, theme, property_name, scale, legacy=False, content_box=False):
     page.set_content('<main id="host" class="audio-player" style="width:140px;margin:20px auto;display:flex;justify-content:end;transform-origin:top left"></main>')
     page.add_style_tag(content='html{font-family:system-ui,sans-serif;color-scheme:light dark}')
     page.add_style_tag(content=CSS)
+    if content_box:
+        page.add_style_tag(content='.audio-choice__panel{box-sizing:content-box!important;padding:4px 11px!important;border:2px solid transparent!important}')
     page.evaluate('''async ({source,fallback,theme,propertyName,scale,legacy})=>{
       const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
       const {createChoice}=await import(url);URL.revokeObjectURL(url);
@@ -47,12 +49,12 @@ def measure(page):
     }''')
 
 
-def exercise(browser, fallback, theme, property_name, scale, legacy=False):
+def exercise(browser, fallback, theme, property_name, scale, legacy=False, content_box=False):
     page=browser.new_page(viewport={'width':320,'height':500},color_scheme=theme)
     page.set_default_timeout(5000)
     errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
     try:
-        mount(page,fallback,theme,property_name,scale,legacy)
+        mount(page,fallback,theme,property_name,scale,legacy,content_box)
         control=page.get_by_role('combobox',name='Speed')
         control.click();page.keyboard.press('End');settle(page)
         end=measure(page)
@@ -98,5 +100,8 @@ with sync_playwright() as playwright:
     # Exercise the measured fallback for a browser lacking currentCSSZoom.
     for scale in (.6,2):
         exercise(browser,False,'dark','zoom',scale,legacy=True);count+=1
+    # Hosts may set content-box sizing, even when currentCSSZoom is absent.
+    for scale in (.6,1,2):
+        exercise(browser,False,'dark','zoom',scale,legacy=True,content_box=True);count+=1
     print(f'PASS: {count} scaled selector configurations, visible active choices, manual scroll and viewport placement')
     browser.close()

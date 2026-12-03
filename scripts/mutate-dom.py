@@ -69,6 +69,8 @@ MUTANTS = (
      "    const keepActiveVisible=activeNode!==undefined&&previousHeight>0&&\n      activeNode.offsetTop>=panel.scrollTop-1&&activeNode.offsetTop+activeNode.offsetHeight<=panel.scrollTop+previousHeight+1;", "    const panelTop=panel.getBoundingClientRect().top+panel.clientTop;\n    const activeRect=activeNode?.getBoundingClientRect();\n    const keepActiveVisible=activeRect!==undefined&&previousHeight>0&&activeRect.top>=panelTop-1&&activeRect.bottom<=panelTop+previousHeight+1;"),
     (SCALE, 'view-choice.js', 'ignore CSS zoom in top-layer placement',
      'const zoom=panelZoom();', 'const zoom=1;'),
+    (SCALE, 'view-choice.js', 'ignore content-box sizing when measuring zoom',
+     "if(style&&style.boxSizing==='content-box')", 'if(false)'),
     (SCALE, 'view-choice.js', 'ignore measured zoom when native property is absent',
      'return Number.isFinite(ratio)&&ratio>0?ratio:1;', 'return 1;'),
     (SCROLL, 'view-choice.js', 'restore temporary full viewport cap',
