@@ -253,6 +253,73 @@ with sync_playwright() as playwright:
     assert page.evaluate("player.state.duration===30 && !seek.disabled && root.querySelector('.audio-player__seek-area').dataset.timeline==='waveform'")
     print('PASS: unknown duration retains native range seeking; live stays disabled; real metadata restores waveform')
 
+    # Use the actual mounted view and owned media element, with deterministic
+    # native range getters to test changes independently of network timing.
+    buffer_checks=page.evaluate('''()=>{
+      const area=root.querySelector('.audio-player__seek-area');
+      const progress=root.querySelector('.audio-player__buffer');
+      const ranges=pairs=>({length:pairs.length,start:i=>pairs[i][0],end:i=>pairs[i][1]});
+      let buffered=ranges([[0,6],[9,12]]),seekable=ranges([[0,30]]),duration=30;
+      for(const [name,get] of Object.entries({buffered:()=>buffered,seekable:()=>seekable,duration:()=>duration}))
+        Object.defineProperty(rangeMedia,name,{configurable:true,get});
+      const publish=()=>rangeMedia.dispatchEvent(new Event('progress'));
+      const read=()=>({value:progress.value,max:progress.max,hidden:progress.hidden,
+        fraction:parseFloat(area.style.getPropertyValue('--_audio-buffer-value')),mode:area.dataset.timeline});
+      const savedGet=area.style.getPropertyValue;
+      let reads=0;
+      const sessionBefore=()=>player.state.buffered;
+      const snapshots=[];
+      try{
+        publish();snapshots.push(read());
+        const initial=sessionBefore(),session=player.beginScrub();
+        try{
+          area.style.getPropertyValue=function(name){
+            if(name==='--_audio-buffer-value')reads++;
+            return savedGet.call(this,name);
+          };
+          for(let i=1;i<=100;i++)session.preview(5+i*.009);
+          if(player.state.buffered!==initial)throw Error('fixture lost immutable range identity');
+        }finally{area.style.getPropertyValue=savedGet;session.cancel();}
+        // Buffer contents alone change.
+        buffered=ranges([[0,10],[14,16]]);publish();snapshots.push(read());
+        // Remove/restore waveform without changing source, duration or ranges.
+        const waveform=player.state.currentTrack.waveform;
+        player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,waveform:undefined}));
+        snapshots.push(read());
+        player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,waveform}));
+        snapshots.push(read());
+        // Partial seekable interval falls back to progress, then only its
+        // start and end change while duration and buffered identity remain.
+        seekable=ranges([[0,20]]);publish();snapshots.push(read());
+        seekable=ranges([[2,20]]);publish();snapshots.push(read());
+        seekable=ranges([[2,22]]);publish();snapshots.push(read());
+        duration=40;publish();snapshots.push(read());
+        duration=NaN;publish();snapshots.push(read());
+        duration=Infinity;publish();snapshots.push(read());
+        return {reads,snapshots};
+      }finally{
+        area.style.getPropertyValue=savedGet;
+        delete rangeMedia.buffered;delete rangeMedia.seekable;delete rangeMedia.duration;publish();
+      }
+    }''')
+    assert buffer_checks['reads']==0, buffer_checks
+    expected=[
+        (9,30,True,20,'waveform'),
+        (12,30,True,100/3,'waveform'),
+        (12,30,False,100/3,'progress'),
+        (12,30,True,100/3,'waveform'),
+        (12,30,False,50,'progress'),
+        (12,30,False,800/18,'progress'),
+        (12,30,False,40,'progress'),
+        (12,40,False,40,'progress'),
+        (1,1,True,40,'progress'),
+        (1,1,True,0,'progress'),
+    ]
+    for actual,(value,maximum,hidden,fraction,mode) in zip(buffer_checks['snapshots'],expected,strict=True):
+        assert actual['value']==value and actual['max']==maximum and actual['hidden']==hidden and actual['mode']==mode, buffer_checks
+        assert abs(actual['fraction']-fraction)<.001, buffer_checks
+    print('PASS: unchanged buffer projection avoids reads; buffer, seek bounds, duration and timeline changes invalidate it')
+
     # Retained immutable rows must not read DOM attributes on metadata edits
     # or moves. Count the reads, not just mutations (which miss no-op reads).
     reset()

@@ -154,6 +154,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const abort=new (doc.defaultView?.AbortController ?? AbortController)(); const eventOptions={signal:abort.signal};
   /** @type {Map<string,{item:HTMLLIElement,button:HTMLButtonElement,icon:HTMLSpanElement,name:HTMLSpanElement,author:HTMLSpanElement,time:HTMLSpanElement,label:string,track:Track|null}>} */ const rows=new Map();
   /** @type {PlayerState|null} */ let previousState=null;
+  /** @type {{ranges:PlayerState['buffered'],duration:number|null,minimum:number,maximum:number,canSeek:boolean,useWave:boolean}|null} */
+  let bufferPresentation=null;
   /** @type {string|null} */ let artworkUrl=null;
   /** @type {string|null} */ let selectedId=null;
   let disposed=false;
@@ -387,15 +389,23 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const currentText=formatTime(position),durationText=state.isLive?text.live:formatTime(state.duration);
     setText(elapsed,currentText);setText(duration,durationText);
     setAttribute(seek,'aria-valuetext',currentText+' / '+durationText);
-    const bufferMax=state.duration!==null&&state.duration>0?state.duration:1;
-    if(progress.max!==bufferMax)progress.max=bufferMax;
-    const bufferValue=Math.min(bufferMax,state.buffered.reduce((sum,r)=>sum+Math.max(0,r.end-r.start),0));
-    if(progress.value!==bufferValue)progress.value=bufferValue;
-    setHidden(progress,useWave||state.duration===null||state.duration<=0||bufferValue>=bufferMax);
-    let bufferEnd=range?.start??0;
-    if(canSeek && range)for(const buffered of state.buffered){if(buffered.start>bufferEnd)break;bufferEnd=Math.max(bufferEnd,buffered.end);}
-    const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(maximum-range.start))):0;
-    setStyle(seekArea,'--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
+    // Buffer geometry depends on immutable ranges and timeline bounds,
+    // not on the moving playhead. Recompute only when those inputs change.
+    const priorBuffer=bufferPresentation;
+    if(!priorBuffer||priorBuffer.ranges!==state.buffered||priorBuffer.duration!==state.duration||
+      priorBuffer.minimum!==minimum||priorBuffer.maximum!==maximum||
+      priorBuffer.canSeek!==canSeek||priorBuffer.useWave!==useWave){
+      const bufferMax=state.duration!==null&&state.duration>0?state.duration:1;
+      if(progress.max!==bufferMax)progress.max=bufferMax;
+      const bufferValue=Math.min(bufferMax,state.buffered.reduce((sum,r)=>sum+Math.max(0,r.end-r.start),0));
+      if(progress.value!==bufferValue)progress.value=bufferValue;
+      setHidden(progress,useWave||state.duration===null||state.duration<=0||bufferValue>=bufferMax);
+      let bufferEnd=range?.start??0;
+      if(canSeek && range)for(const buffered of state.buffered){if(buffered.start>bufferEnd)break;bufferEnd=Math.max(bufferEnd,buffered.end);}
+      const bufferFraction=canSeek&&range?Math.max(0,Math.min(1,(bufferEnd-range.start)/(maximum-range.start))):0;
+      setStyle(seekArea,'--_audio-buffer-value',bufferFraction>=1?'0%':bufferFraction*100+'%');
+      bufferPresentation={ranges:state.buffered,duration:state.duration,minimum,maximum,canSeek,useWave};
+    }
     if(lifecycleChanged){setDisabled(shuffle,destroyed);setDisabled(repeat,destroyed);setDisabled(mute,destroyed);setDisabled(volume,destroyed);}
     if(previousState?.shuffle!==state.shuffle)setAttribute(shuffle,'aria-pressed',String(state.shuffle));
     if(previousState?.repeat!==state.repeat){
@@ -511,7 +521,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if(disposed)return;
     disposed=true;clearAction();abort.abort();unsubscribe();rate.destroy();
     const old=detachGesture();if(old)void old.session.cancel().catch(()=>{});
-    artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;
+    artwork.removeAttribute('src');rows.clear();root.remove();previousState=null;bufferPresentation=null;
   }
   try { unsubscribe=player.subscribe(update);update(player.state);holder.append(root); }
   catch(error) { disposeView();throw error; }
