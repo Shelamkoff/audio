@@ -188,6 +188,35 @@ with sync_playwright() as playwright:
       const next=root.querySelector('.audio-player__waveform > svg rect');
       return bar!==next&&Math.abs(Number(next.getAttribute('height'))-75.2)<.01;
     }'''), 'changed waveform not rendered'
+    # Fault-inject only the duration metadata of the actual owned element.
+    # The native seekable ranges and native currentTime writes stay real.
+    page.evaluate('''()=>{
+      const create=document.createElement;
+      document.createElement=function(tag,...args){
+        const node=create.call(this,tag,...args);
+        if(tag==='audio')window.rangeMedia=node;
+        return node;
+      };
+      try{reset(false);}finally{document.createElement=create;}
+    }''')
+    page.wait_for_function("player.state.status==='ready' && !seek.disabled && player.state.duration===30 && player.state.seekable.length===1 && player.state.seekable[0].end>=30")
+    page.evaluate("Object.defineProperty(rangeMedia,'duration',{configurable:true,get:()=>NaN});rangeMedia.dispatchEvent(new Event('durationchange'))")
+    assert page.evaluate("""player.state.duration===null && !player.state.isLive &&
+      !seek.disabled && Number(seek.min)===player.state.seekable[0].start &&
+      Number(seek.max)===player.state.seekable[0].end &&
+      seek.getAttribute('aria-valuetext').endsWith(' / –:––') &&
+      root.querySelector('.audio-player__seek-area').dataset.timeline==='progress'""")
+    page.evaluate('seek.focus()')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function("!player.state.seeking && player.state.scrubTime===null && Math.abs(player.state.currentTime-5)<.2")
+    # Infinity is a different state. Do not silently make a live timeline
+    # interactive, or render its partial range as a full waveform.
+    page.evaluate("Object.defineProperty(rangeMedia,'duration',{configurable:true,get:()=>Infinity});rangeMedia.dispatchEvent(new Event('durationchange'))")
+    assert page.evaluate("player.state.isLive && seek.disabled && root.querySelector('.audio-player__seek-area').dataset.timeline==='progress'")
+    page.evaluate("delete rangeMedia.duration;rangeMedia.dispatchEvent(new Event('durationchange'))")
+    assert page.evaluate("player.state.duration===30 && !seek.disabled && root.querySelector('.audio-player__seek-area').dataset.timeline==='waveform'")
+    print('PASS: unknown duration retains native range seeking; live stays disabled; real metadata restores waveform')
+
     # Retained immutable rows must not read DOM attributes on metadata edits
     # or moves. Count the reads, not just mutations (which miss no-op reads).
     reset()

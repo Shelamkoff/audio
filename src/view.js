@@ -359,7 +359,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
     setDisabled(more,destroyed);
     setDisabled(previous,!state.canPrevious||destroyed);setDisabled(next,!state.canNext||destroyed);
     const range=state.seekable.length===1 ? state.seekable[0] : undefined;
-    const canSeek=available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error';
+    // A finite contiguous native range is usable even if the full length
+    // is unknown. Its endpoint bounds the rail, not the recording length.
+    // Live and discontinuous media still have no interactive rail in v1.
+    const canSeek=available && !state.isLive && range!==undefined && range.end>range.start && state.status!=='error';
     if(gesture && !canSeek)finishGesture(false);
     if(disposed)return;
     const waveform=track?.waveform;
