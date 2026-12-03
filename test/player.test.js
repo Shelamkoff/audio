@@ -808,3 +808,55 @@ test('explicit play supersedes a pending attempt whose native resource has alrea
     player.destroy();
   }
 });
+
+test('scrub invalidates a disappeared native range before its notification on preview, commit or cancel',async()=>{
+  for(const action of ['preview','commit','cancel']){
+    for(const failed of [false,true]){
+      const {player,media}=setup();media.ready();await start(player,media);
+      const scrub=player.beginScrub();scrub.preview(25);
+      if(failed)media.error={code:2};else media.seekable=ranges();
+      const plays=media.plays.length;
+      let writes=0,time=media.currentTime;
+      Object.defineProperty(media,'currentTime',{get:()=>time,set:value=>{writes++;time=value;}});
+      const result=action==='preview'?scrub.preview(35):scrub[action]();
+      // Settle an unexpected extra play before asserting so mutants cannot
+      // turn this regression into an unresolved test promise.
+      if(media.plays.length>plays)media.plays.at(-1).resolve();
+      await result;
+      assert.equal(scrub.active,false,action+' failed='+failed);
+      assert.equal(player.state.scrubTime,null);
+      assert.equal(media.plays.length,plays);
+      assert.equal(writes,0);
+      assert.equal(media.paused,true);
+      assert.equal(player.state.status,failed?'error':'paused');
+      if(failed)assert.equal(player.state.error.code,'network');
+      else assert.deepEqual(player.state.seekable,[]);
+      await scrub.commit();await scrub.cancel();
+      assert.equal(writes,0);
+      player.destroy();
+    }
+  }
+});
+
+test('public settings publication reclamps or invalidates scrub before native range events',async()=>{
+  const {player,media}=setup();media.ready();await start(player,media);
+  const scrub=player.beginScrub();scrub.preview(95);
+  media.seekable=ranges([20,60],[100,120]);
+  player.setVolume(.5);
+  assert.equal(player.state.scrubTime,100);
+  assert.equal(player.state.currentTime,0);
+  assert.equal(scrub.active,true);
+  media.seekable=ranges([20,60]);
+  player.setMuted(true);
+  assert.equal(player.state.scrubTime,60);
+  assert.equal(player.state.currentTime,0);
+  media.seekable=ranges();
+  player.setRepeat('all');
+  assert.equal(scrub.active,false);
+  assert.equal(player.state.scrubTime,null);
+  assert.deepEqual(player.state.seekable,[]);
+  assert.equal(media.plays.length,1);
+  assert.equal(media.paused,true);
+  await scrub.commit();await scrub.cancel();
+  player.destroy();
+});

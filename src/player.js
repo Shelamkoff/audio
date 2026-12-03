@@ -233,6 +233,13 @@ export class AudioPlayer {
       this.#status='error';
       if(pending){pending.reaction.settle=null;pending.reject(asException(reason));}
     }
+    const nativeSeekable=active?media.seekable:null;
+    // A native range can change before its progress/metadata notification
+    // arrives. Every published snapshot must agree with the current range.
+    if(this.#scrub){
+      if(!nativeSeekable||nativeSeekable.length===0)this.#clearScrub();
+      else this.#scrub.time=this.#seekTarget(this.#scrub.time,nativeSeekable);
+    }
     const duration = active ? effectiveDuration(media) : NaN;
     /** @type {PlayerState} */
     const next = Object.freeze({
@@ -240,7 +247,7 @@ export class AudioPlayer {
       currentTime:active && Number.isFinite(media.currentTime) ? Math.max(0,media.currentTime) : 0,
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
-      seekable:active ? readRanges(media.seekable,previous?.seekable ?? emptyRanges) : emptyRanges,
+      seekable:nativeSeekable ? readRanges(nativeSeekable,previous?.seekable ?? emptyRanges) : emptyRanges,
       buffering:this.#buffering,seeking:active && this.#status!=='error' && !media.error && media.seeking,scrubTime:this.#scrub?.time ?? null,playPending:this.#pending !== null,
       volume:media?.volume ?? previous?.volume ?? 1,muted:media?.muted ?? previous?.muted ?? false,playbackRate:media?.playbackRate ?? previous?.playbackRate ?? 1,
       repeat:this.#repeat,shuffle:this.#order.shuffle,canNext:this.#order.adjacent(this.#selected,1,this.#repeat) !== null,canPrevious:this.#order.adjacent(this.#selected,-1,this.#repeat) !== null,error:this.#error
@@ -392,10 +399,10 @@ export class AudioPlayer {
     else this.#load(this.#selected);
     this.#emit();
   }
-  /** @param {number} seconds @returns {number} */
-  #seekTarget(seconds) {
+  /** @param {number} seconds @param {TimeRanges} [available] @returns {number} */
+  #seekTarget(seconds,available) {
     const media = this.#audio(); numberIn(seconds,0,Number.MAX_VALUE,'seek time');
-    const ranges=media.seekable;
+    const ranges=available??media.seekable;
     if (this.#selected === null || media.error || this.#status==='error' || ranges.length === 0) throw failure('InvalidStateError','Audio is not seekable');
     // Native TimeRanges are sorted and normalized. Clamp outside the entire
     // range before comparing distances so very large finite targets cannot
@@ -434,7 +441,13 @@ export class AudioPlayer {
     /** @type {Scrub} */ const session={time,resume,actions:null};this.#scrub=session;
     const player=this;
     session.actions={
-      preview(seconds){session.time=player.#seekTarget(seconds);player.#emit();},
+      preview(seconds){
+        // A disappearing range or native failure invalidates the session
+        // even when its corresponding native event is still queued.
+        const available=media.seekable;
+        if(media.error||available.length===0){player.#emit();return;}
+        session.time=player.#seekTarget(seconds,available);player.#emit();
+      },
       finish(commit){return player.#finishScrub(session,commit);}
     };
     const handle=scrubHandle(session);
@@ -446,7 +459,9 @@ export class AudioPlayer {
     this.#clearScrub();
     const media=this.#audio();
     try {
-      const target=commit?this.#seekTarget(session.time):media.currentTime;
+      const available=media.seekable;
+      if(media.error||available.length===0)return;
+      const target=commit?this.#seekTarget(session.time,available):media.currentTime;
       const duration=effectiveDuration(media);
       if (commit) {
         media.currentTime=target;
@@ -507,10 +522,6 @@ export class AudioPlayer {
     // repeat a failed resource on an ended event preceding its error event.
     if (media.error) {
       this.#emit();return;
-    }
-    if(this.#scrub) {
-      if(media.seekable.length===0)this.#clearScrub();
-      else this.#scrub.time=this.#seekTarget(this.#scrub.time);
     }
     if (type === 'ended' && media.ended && media.paused && this.#intent) {
       const next=this.#order.afterEnd(this.#selected,this.#repeat);
