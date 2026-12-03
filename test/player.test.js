@@ -872,3 +872,83 @@ test('public settings publication reclamps or invalidates scrub before native ra
   await scrub.commit();await scrub.cancel();
   player.destroy();
 });
+
+test('native pause before its event is reconciled by settings and boundary navigation',async()=>{
+  for(const action of ['settings','boundary']){
+    const {player,media}=setup();
+    try{
+      media.ready();await start(player,media);
+      media.readyState=2;media.fire('waiting');
+      assert.equal(player.state.buffering,true);
+      const seen=[];player.subscribe(state=>seen.push(state));
+      const loads=media.loads;
+      media.pause();
+      if(action==='settings')player.setVolume(.5);
+      else assert.equal(await player.previous(),false);
+      assert.equal(player.state.status,'paused');
+      assert.equal(player.state.buffering,false);
+      assert.equal(player.state.playPending,false);
+      assert.equal(media.loads,loads);
+      assert.equal(seen.length,1);
+      const snapshot=player.state;
+      media.fire('pause');
+      assert.equal(player.state,snapshot);
+      assert.equal(seen.length,1);
+      const navigation=player.next();
+      // A broken implementation may attempt autoplay; settle it safely.
+      if(media.plays.length>1)media.plays.at(-1).resolve();
+      assert.equal(await navigation,true);
+      assert.equal(media.plays.length,1);
+      assert.equal(player.state.currentTrack.id,'b');
+    }finally{player.destroy();}
+  }
+});
+
+test('native interruption before its pause event does not resume a new scrub or adjacent track',async()=>{
+  for(const action of ['commit','cancel','next','previous']){
+    const {player,media}=setup();
+    try{
+      if(action==='previous')player.select('b');
+      media.ready();await start(player,media);
+      media.pause();
+      const session=action==='commit'||action==='cancel'?player.beginScrub():null;
+      if(session)session.preview(20);
+      const done=session?session[action]():player[action]();
+      if(media.plays.length>1)media.plays.at(-1).resolve();
+      await done;
+      assert.equal(media.plays.length,1,action);
+      assert.equal(media.paused,true);
+      assert.equal(player.state.playPending,false);
+      if(session){
+        assert.equal(player.state.currentTime,action==='commit'?20:0);
+        assert.equal(player.state.status,'paused');
+        assert.equal(session.active,false);
+      }else assert.equal(player.state.currentTrack.id,action==='next'?'b':'a');
+    }finally{player.destroy();}
+  }
+});
+
+test('publishing a native pause preserves pending play and natural-end semantics',async()=>{
+  const {player,media}=setup();
+  try{
+    media.ready();
+    const pending=player.play();
+    const result=pending.then(()=>null,error=>error.name);
+    media.fire('playing');
+    media.pause();
+    player.setMuted(true);
+    assert.equal(player.state.playPending,true);
+    media.plays[0].resolve();
+    assert.equal(await result,'AbortError');
+    const retry=player.play();media.plays.at(-1).resolve();await retry;
+    media.currentTime=media.duration;media.ended=true;media.paused=true;
+    player.setVolume(.5);
+    // A settings snapshot must not consume the natural completion intent.
+    assert.equal(player.state.currentTrack.id,'a');
+    media.fire('ended');
+    assert.equal(player.state.currentTrack.id,'b');
+    assert.equal(media.plays.length,3);
+    media.plays.at(-1).resolve();await flush();
+    assert.equal(player.state.status,'playing');
+  }finally{player.destroy();}
+});

@@ -218,6 +218,17 @@ export class AudioPlayer {
     return unsubscribeHandle(key);
   }
 
+  /** @param {HTMLAudioElement} media */
+  #reconcilePause(media) {
+    // An unsolicited pause can precede its notification. Do not interpret
+    // pending play or natural completion as an external interruption.
+    if(media.paused && !media.ended && !this.#pending && this.#status==='playing'){
+      this.#intent=false; this.#buffering=false; this.#status='paused';
+      return true;
+    }
+    return false;
+  }
+
   #emit() {
     const previous = this.#snapshot;
     const media = this.#media;
@@ -233,6 +244,7 @@ export class AudioPlayer {
       this.#status='error';
       if(pending){pending.reaction.settle=null;pending.reject(asException(reason));}
     }
+    if(active)this.#reconcilePause(media);
     const nativeSeekable=active?media.seekable:null;
     // A native range can change before its progress/metadata notification
     // arrives. Every published snapshot must agree with the current range.
@@ -435,6 +447,7 @@ export class AudioPlayer {
   beginScrub() {
     const media=this.#audio();
     const time=this.#seekTarget(media.currentTime);
+    this.#reconcilePause(media);
     const resume=this.#scrub?.resume ?? this.#intent;
     this.#cancel(); media.pause();
     if (this.#status!=='ended') this.#status='paused';
@@ -476,7 +489,8 @@ export class AudioPlayer {
   /** @param {1|-1} direction @returns {Promise<boolean>} */
   async #navigate(direction) {
     const media=this.#audio(); const id = this.#order.adjacent(this.#selected,direction,this.#repeat);
-    if (id === null) { if(media.error)this.#emit();return false; }
+    const interrupted=this.#reconcilePause(media);
+    if (id === null) { if(media.error||interrupted)this.#emit();return false; }
     // Navigation preserves intent only for a resource that has not failed.
     // load() clears the native error, so inspect it before replacing src.
     const resume = !media.error && (this.#scrub?.resume ?? this.#intent); this.#load(id);
@@ -539,7 +553,6 @@ export class AudioPlayer {
       this.#status='playing'; this.#buffering=false;
     } else if (type==='waiting' && this.#intent && !media.paused && media.readyState<3) this.#buffering=true;
     else if (type==='canplay' && media.readyState>=3) this.#buffering=false;
-    else if (type==='pause' && media.paused && !media.ended && !this.#pending && this.#status==='playing') { this.#intent=false; this.#buffering=false; this.#status='paused'; }
     if (this.#status==='ended' && !this.#intent && !media.ended && (type==='seeked' || type==='timeupdate')) this.#status='paused';
     if (this.#status==='loading' && media.readyState>=1) this.#status='ready';
     this.#emit();
