@@ -24,7 +24,7 @@ const mutants=[
   ['player.js','clear current buffering on stale playing notification',"this.#status='playing';\n    } else if (type==='waiting'","this.#status='playing';this.#buffering=false;\n    } else if (type==='waiting'"],
   ['player.js','clear current buffering on fulfilled play request',"} else { this.#status = 'playing'; attempt.resolve(); }","} else { this.#status = 'playing'; this.#buffering=false; attempt.resolve(); }"],
   ['player.js','keep playing intent after a native pause',"this.#intent=false; this.#buffering=false; this.#status='paused';","this.#buffering=false; this.#status='paused';"],
-  ['player.js','skip native pause reconciliation during state publication','if(active)this.#reconcilePause(media);',''],
+  ['player.js','skip native pause reconciliation during state publication','if(active){\n      this.#reconcilePause(media);','if(active){'],
   ['player.js','inherit interrupted intent when starting a scrub','this.#reconcilePause(media);\n    const resume=this.#scrub?.resume ?? this.#intent;','const resume=this.#scrub?.resume ?? this.#intent;'],
   ['player.js','inherit interrupted intent on navigation','const interrupted=this.#reconcilePause(media);','const interrupted=false;'],
   ['player.js','treat natural completion as an unsolicited pause','media.paused && !media.ended && !this.#pending && this.#status===\'playing\'','media.paused && !this.#pending && this.#status===\'playing\''],
