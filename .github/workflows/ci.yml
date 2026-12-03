@@ -36,7 +36,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:package
   browsers:
-    runs-on: ubuntu-latest
+    # Playwright 1.57 supports Ubuntu 24.04, not the Ubuntu 26.04 latest image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
