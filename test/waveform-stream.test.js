@@ -95,3 +95,59 @@ test('duration and aggregate channel sample limits independently prevent wavefor
   });
   assert.equal(reads,2);
 });
+
+test('aborting before fetch headers arrive settles promptly and discards the late body',async t=>{
+  let respond,canceled=0,decoded=0;
+  const native=new Promise(resolve=>{respond=resolve;});
+  const body=new ReadableStream({cancel(){canceled++;}});
+  const abort=new AbortController(),reason=new Error('superseded before headers');
+  environment(t,(_,options)=>{
+    assert.equal(options.signal,abort.signal);
+    assert.equal(options.credentials,'same-origin');
+    return native;
+  },()=>decoded++);
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const observed=pending.then(()=>({resolved:true}),error=>({error}));
+  abort.abort(reason);
+  let timer;
+  const first=await Promise.race([observed,new Promise(resolve=>{timer=setTimeout(()=>resolve({timeout:true}),100);})]);
+  clearTimeout(timer);
+  // Release the fake fetch even if the implementation is defective.
+  respond(new Response(body,{status:206}));
+  await observed;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(first.error,reason);
+  assert.equal(canceled,1);
+  assert.equal(body.locked,false);
+  assert.equal(decoded,0);
+});
+
+test('abort between fetch fulfillment and response consumption wins over HTTP validation',async t=>{
+  let respond,canceled=0;
+  const native=new Promise(resolve=>{respond=resolve;});
+  const body=new ReadableStream({cancel(){canceled++;}});
+  const abort=new AbortController(),reason=new Error('superseded after headers');
+  environment(t,()=>native,()=>assert.fail('aborted input must not decode'));
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const rejected=assert.rejects(pending,error=>error===reason);
+  respond(new Response(body,{status:206,headers:{'content-length':'10001'}}));
+  queueMicrotask(()=>abort.abort(reason));
+  await rejected;
+  assert.equal(canceled,1);
+  assert.equal(body.locked,false);
+});
+
+test('late fetch rejection is consumed after cancellation',async t=>{
+  let fail;
+  const native=new Promise((_,reject)=>{fail=reject;});
+  const abort=new AbortController(),reason=new Error('cancel fetch');
+  environment(t,()=>native,()=>assert.fail('aborted input must not decode'));
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const observed=pending.then(()=>null,error=>error);
+  abort.abort(reason);
+  let timer;
+  const first=await Promise.race([observed,new Promise(resolve=>{timer=setTimeout(()=>resolve('timeout'),100);})]);
+  clearTimeout(timer);
+  fail(new TypeError('obsolete fetch failure'));
+  await observed;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(first,reason);
+});

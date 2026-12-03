@@ -73,7 +73,7 @@ try{
   console.log(decodeBaseline.stdout.trim());
   const loader=join(workspace,'src/waveform-loader.js');
   const originalLoader=readFileSync(loader,'utf8');
-  const from='observeAbortable(promise,callbacks);';
+  const from='observeAbortable(promise,callbacks,discard);';
   const to='promise.then(value=>{cleanup();resolve(value);},error=>{cleanup();reject(error);});';
   if(originalLoader.split(from).length!==2)throw Error('Nonunique decoder retention mutation');
   writeFileSync(loader,originalLoader.replace(from,to));

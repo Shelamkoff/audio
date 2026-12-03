@@ -14,13 +14,23 @@ function positiveInteger(value, name) {
  * @template T
  * @param {Promise<T>} promise
  * @param {{resolve:((value:T)=>void)|null,reject:((error:unknown)=>void)|null}} callbacks
+ * @param {((value:T)=>void)|undefined} discard
  */
-function observeAbortable(promise,callbacks) {
-  void promise.then(value=>callbacks.resolve?.(value),error=>callbacks.reject?.(error));
+function observeAbortable(promise,callbacks,discard) {
+  void promise.then(value=>{
+    const resolve=callbacks.resolve;
+    if(resolve)resolve(value);else discard?.(value);
+  },error=>callbacks.reject?.(error));
 }
 
-/** @template T @param {Promise<T>} promise @param {AbortSignal|undefined} signal @returns {Promise<T>} */
-function abortable(promise, signal) {
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal|undefined} signal
+ * @param {(value:T)=>void} [discard]
+ * @returns {Promise<T>}
+ */
+function abortable(promise, signal, discard) {
   if (!signal) return promise;
   /** @type {{resolve:((value:T)=>void)|null,reject:((error:unknown)=>void)|null}} */
   const callbacks={resolve:null,reject:null};
@@ -32,14 +42,25 @@ function abortable(promise, signal) {
     const abort = () => callbacks.reject?.(signal.reason);
     callbacks.resolve=value=>{cleanup();resolve(value);};
     callbacks.reject=error=>{cleanup();reject(error);};
-    observeAbortable(promise,callbacks);
+    observeAbortable(promise,callbacks,discard);
     if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
   });
 }
 
+/** @param {Response} response */
+function discardResponse(response) {
+  if(response.body)void response.body.cancel().catch(()=>{});
+}
+
 /** @param {string} url @param {number} maxBytes @param {AbortSignal|undefined} signal */
 async function readUrl(url, maxBytes, signal) {
-  const response = await fetch(url, { credentials:'same-origin', ...(signal ? {signal} : {}) });
+  // Native fetch respects its signal. A host-provided fetch implementation
+  // may settle late or ignore it; the caller must still settle promptly.
+  // Discard any late response without retaining the signal in its reaction.
+  const response = await abortable(fetch(url, { credentials:'same-origin', ...(signal ? {signal} : {}) }),signal,discardResponse);
+  // Cancellation can also occur after the fetch reaction fulfilled the
+  // wrapper but before this continuation consumes the response.
+  if(signal?.aborted){discardResponse(response);signal.throwIfAborted();}
   const body = response.body;
   if (response.status !== 200 || !body) {
     if (body) void body.cancel().catch(() => {});
