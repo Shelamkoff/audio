@@ -38,7 +38,7 @@ const mutants=[
   ['player.js','prevent scrub resumption on contradictory zero duration','const duration=effectiveDuration(media);','const duration=media.duration;'],
   ['player.js','publish a stale native seeking flag after a terminal error',"seeking:active && this.#status!=='error' && !media.error && media.seeking",'seeking:active && media.seeking'],
   ['player.js','seek during scrub preview','session.time=player.#seekTarget(seconds);player.#emit();','session.time=player.#seekTarget(seconds);player.#audio().currentTime=session.time;player.#emit();'],
-  ['player.js','discard original playback intent on navigation during scrub','const resume = this.#scrub?.resume ?? this.#intent; this.#load(id);','const resume = this.#intent; this.#load(id);'],
+  ['player.js','discard original playback intent on navigation during scrub','const resume = !media.error && (this.#scrub?.resume ?? this.#intent); this.#load(id);','const resume = !media.error && this.#intent; this.#load(id);'],
   ['player.js','reassign an unchanged resolved media URL','else if(media.src!==url) media.src = url;','else media.src = url;'],
   ['player.js','reload a fully seekable repeated recording','if (!reuse) this.#load(next);','this.#load(next);'],
   ['playback-order.js','lose selected leader when replacing shuffle','next.unshift(selected);','next.push(selected);'],
