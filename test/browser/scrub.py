@@ -26,6 +26,19 @@ def mount(page):
       Object.defineProperty(mediaPrototype,'currentTime',{...currentTime,set(value){writes.push({value,paused:this.paused});return currentTime.set.call(this,value);}});
       const nativePlay=mediaPrototype.play;
       mediaPrototype.play=function(){window.nativeMedia=this;plays++;return nativePlay.call(this);};
+      // Independent native control, using the same bytes and original methods.
+      // Its play and seek operations must not affect controller counters.
+      window.makeEndProbe=source=>{
+        const probe=document.createElement('audio');
+        probe.preload='metadata';probe.src=source;probe.load();
+        const button=document.createElement('button');
+        button.textContent='Native end seek probe';
+        button.addEventListener('click',()=>nativePlay.call(probe).catch(error=>{window.probePlayError=error.name;}));
+        document.body.append(button);
+        window.endProbe=probe;
+        window.probeSeek=value=>currentTime.set.call(probe,value);
+        window.disposeEndProbe=()=>{probe.pause();probe.removeAttribute('src');probe.load();button.remove();delete window.endProbe;delete window.probeSeek;};
+      };
       const urls = {};
       for (const [name, source] of Object.entries(files)) {
         const linked=source.replace(/(from ['"])\.\/(.*?)['"]/g,(_,prefix,dependency)=>prefix+urls[dependency]+"'");
@@ -183,14 +196,16 @@ with sync_playwright() as playwright:
     assert page.evaluate('writes.length===0 && nativeMedia.paused && player.state.scrubTime===12')
     page.keyboard.up('ArrowRight')
     assert page.evaluate('writes.length===1 && player.state.scrubTime===null && nativeMedia.paused && plays===beforePlays')
-    # The native seek to the end is asynchronous; Firefox can temporarily
-    # expose an empty TimeRanges while resolving it. Require real seekability
-    # again before starting the independent Escape scenario.
+    # Resolve the actual native operation, not merely the synchronous write.
+    # A native decoder failure is acceptable only if independently reproduced
+    # on the very same recording without the controller.
+    assert page.evaluate('writes[0].value===12 && writes[0].paused')
     try:
-        page.wait_for_function("""!nativeMedia.seeking && !nativeMedia.error &&
-          !player.state.seeking && player.state.seekable.some(r=>r.start<=1 && r.end>=1) &&
-          Array.from({length:nativeMedia.seekable.length},(_,i)=>i).some(i=>
-            nativeMedia.seekable.start(i)<=1 && nativeMedia.seekable.end(i)>=1)""", timeout=5000)
+        page.wait_for_function("""(player.state.status==='error' && nativeMedia.error) ||
+          (!nativeMedia.seeking && !nativeMedia.error && !player.state.seeking &&
+           player.state.seekable.some(r=>r.start<=1 && r.end>=1) &&
+           Array.from({length:nativeMedia.seekable.length},(_,i)=>i).some(i=>
+             nativeMedia.seekable.start(i)<=1 && nativeMedia.seekable.end(i)>=1))""", timeout=5000)
     except PlaywrightTimeoutError as error:
         diagnostics=page.evaluate("""() => ({
           status:player.state.status, time:player.state.currentTime,
@@ -201,8 +216,35 @@ with sync_playwright() as playwright:
             seekable:Array.from({length:nativeMedia.seekable.length},(_,i)=>
               [nativeMedia.seekable.start(i),nativeMedia.seekable.end(i)])}
         })""")
-        raise AssertionError(f'Native seekability did not recover after the end seek: {diagnostics}') from error
+        raise AssertionError(f'Native end seek did not settle: {diagnostics}') from error
     assert page.evaluate('writes.length===1 && nativeMedia.paused && plays===beforePlays')
+    if page.evaluate("player.state.status==='error'"):
+        assert page.evaluate("""nativeMedia.error.code===3 && player.state.error.code==='decode' &&
+          !player.state.seeking && !player.state.playPending && !player.state.buffering &&
+          player.state.currentTrack.id==='demo-0' && player.state.currentTime===12""")
+        page.evaluate('makeEndProbe(player.state.currentSource)')
+        try:
+            page.wait_for_function('endProbe.readyState>=1 && endProbe.duration===12 && endProbe.seekable.length>0')
+            page.evaluate('probeSeek(1)')
+            page.wait_for_function('!endProbe.seeking && !endProbe.error && Math.abs(endProbe.currentTime-1)<.05')
+            page.get_by_role('button',name='Native end seek probe').click()
+            page.wait_for_function('!endProbe.paused && endProbe.currentTime>1.02')
+            page.evaluate('endProbe.pause();probeSeek(endProbe.duration)')
+            page.wait_for_function('endProbe.error || !endProbe.seeking',timeout=5000)
+            assert page.evaluate('endProbe.error?.code===3'), page.evaluate("""({
+              duration:endProbe.duration,time:endProbe.currentTime,seeking:endProbe.seeking,
+              error:endProbe.error?.code,playError:window.probePlayError
+            })""")
+            print('Native decoder reproduced the exact-end failure; controller error and recovery contract verified.')
+        finally:
+            page.evaluate('disposeEndProbe()')
+        # Explicit recovery must reload the selected track without autoplay.
+        page.evaluate('player.stop()')
+        page.wait_for_function("""player.state.status==='ready' && !player.state.error &&
+          !player.state.seeking && player.state.seekable.some(r=>r.start<=1 && r.end>=1)""")
+        assert page.evaluate("player.state.currentTrack.id==='demo-0' && nativeMedia.paused && plays===beforePlays")
+    else:
+        assert page.evaluate('Math.abs(player.state.currentTime-12)<.02 && !player.state.error')
     # Escape cancels a held seek key; its later release must not commit.
     page.evaluate('player.seek(1)');compact.get_by_role('button',name='Play',exact=True).click()
     page.wait_for_function("player.state.status==='playing' && !player.state.playPending")
