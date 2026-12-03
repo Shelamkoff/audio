@@ -155,8 +155,11 @@ test('seek clamps to nearest range, handles unknown and live duration', () => {
 });
 test('native error and explicit retry, stale error event without current error ignored', async () => {
   const { player, media } = setup(); const p = player.play();
+  const rejected=assert.rejects(p, { name: 'NetworkError' });
   media.error = { code: 2 }; media.fire('error');
-  await assert.rejects(p, { name: 'NetworkError' });
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.playPending,false);
+  await rejected;
   assert.equal(player.state.status, 'error'); assert.equal(player.state.error.code, 'network');
   const loads = media.loads; const retry = player.play();
   assert.equal(media.loads, loads + 1); media.fire('error');
@@ -421,8 +424,11 @@ test('native errors preserve their classification and recovery contract', async 
   for(const [code,kind,name,recoverable] of cases) {
     const {player,media}=setup();
     const pending=player.play();
+    const rejected=assert.rejects(pending,{name});
     media.error={code};media.pause();media.fire('error');
-    await assert.rejects(pending,{name});
+    assert.equal(player.state.status,'error');
+    assert.equal(player.state.playPending,false);
+    await rejected;
     assert.equal(player.state.status,'error');
     assert.deepEqual({code:player.state.error.code,recoverable:player.state.error.recoverable},{code:kind,recoverable});
     assert.equal(player.state.playPending,false);
@@ -615,8 +621,11 @@ test('native error discovered on a non-error event rejects pending play once and
   const {player,media}=setup();
   media.ready();
   const pending=player.play();
+  const rejected=assert.rejects(pending,{name:'EncodingError'});
   media.error={code:3};media.fire('progress');
-  await assert.rejects(pending,{name:'EncodingError'});
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.playPending,false);
+  await rejected;
   const failed=player.state;
   media.plays[0].resolve();await flush();
   media.fire('error');
@@ -685,9 +694,12 @@ test('public settings and metadata commands publish an already present native fa
 test('public commands reconcile undelivered native errors during pending play and scrub',async()=>{
   const {player,media}=setup();media.ready();
   const pending=player.play();
+  const rejected=assert.rejects(pending,{name:'EncodingError'});
   media.error={code:3};
   player.setMuted(true);
-  await assert.rejects(pending,{name:'EncodingError'});
+  assert.equal(player.state.status,'error');
+  assert.equal(player.state.playPending,false);
+  await rejected;
   assert.equal(player.state.status,'error');
   assert.equal(player.state.playPending,false);
   assert.equal(player.state.muted,true);
