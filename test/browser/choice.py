@@ -49,7 +49,11 @@ with sync_playwright() as playwright:
     def popup(view):return view.get_by_role('listbox',name='Playback speed')
     def selected(view):return popup(view).locator('[aria-selected=true]')
     def opened(control):return control.get_attribute('aria-expanded')=='true'
-    def active_label(view):return popup(view).locator('[data-active]').inner_text()
+    def option_label(option):
+        value=option.locator(':scope > span:first-child')
+        assert value.is_visible()
+        return value.inner_text()
+    def active_label(view):return option_label(popup(view).locator('[data-active]'))
     def display_label(control):
         value=control.locator('.audio-choice__value')
         assert value.is_visible()
@@ -60,7 +64,8 @@ with sync_playwright() as playwright:
     assert page.evaluate('player.state.playbackRate===1'), page.evaluate('player.state.playbackRate')
     assert display_label(r)=='1×', r.evaluate('e=>({text:e.innerText,html:e.innerHTML})')
     r.focus();page.keyboard.press('Enter');assert opened(r)
-    assert active_label(compact)=='1×';assert selected(compact).inner_text()=='1×'
+    assert active_label(compact)=='1×', popup(compact).locator('[data-active]').evaluate('e=>({text:e.innerText,html:e.innerHTML})')
+    assert option_label(selected(compact))=='1×'
     assert r.evaluate('(e)=>document.activeElement===e')
     page.keyboard.press('ArrowDown');assert active_label(compact)=='1.25×'
     assert page.evaluate('player.state.playbackRate')==1
@@ -83,9 +88,9 @@ with sync_playwright() as playwright:
     assert display_label(r)=='1.25×'
     # External rate changes must be reflected even while the menu is open.
     r.click();page.evaluate('player.setPlaybackRate(1.333)')
-    assert opened(r) and selected(compact).inner_text()=='1.333×' and active_label(compact)=='1.333×'
+    assert opened(r) and option_label(selected(compact))=='1.333×' and active_label(compact)=='1.333×'
     page.evaluate('player.setPlaybackRate(1)')
-    assert selected(compact).inner_text()=='1×' and popup(compact).get_by_role('option',name='1.333×',exact=True).count()==0
+    assert option_label(selected(compact))=='1×' and popup(compact).get_by_role('option',name='1.333×',exact=True).count()==0
     page.evaluate("window.optionNode=document.querySelector('#compact [role=option]');player.setMuted(true)")
     assert page.evaluate("optionNode===document.querySelector('#compact [role=option]')")
     r.click();assert not opened(r)
