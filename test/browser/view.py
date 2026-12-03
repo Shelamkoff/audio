@@ -1,10 +1,10 @@
-"""Offline DOM view integration checks with Chromium."""
+"""Offline DOM view integration checks with real browser media."""
 import base64
 import io
 import os
 from pathlib import Path
 import wave
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 from launch import launch_browser
 
 root = Path(__file__).resolve().parents[2]
@@ -63,6 +63,20 @@ with sync_playwright() as playwright:
     assert first.locator('[aria-current=true] .audio-player__track-title').inner_text() == 'Second track'
     assert first.locator('[aria-current=true] .audio-player__track-icon').get_attribute('data-icon') == 'pause'
     assert first.locator('[aria-current=true]').get_attribute('aria-label') == 'Pause: Second track'
+    # Playing does not imply the complete seekable range is available yet.
+    # Require the actual 10-second WAV and the target of the later keyboard
+    # seek before pausing; never replace the native ranges or relax the seek.
+    try:
+        page.wait_for_function("""player.state.currentTrack.id==='b' &&
+          player.state.status==='playing' && Math.abs(player.state.duration-10)<.1 &&
+          player.state.seekable.length===1 && player.state.seekable[0].start<=.1 &&
+          player.state.seekable[0].end>=7""", timeout=5000)
+    except PlaywrightTimeoutError as error:
+        diagnostics = page.evaluate("""() => {
+          const {status,currentTime,duration,seekable,buffered,error}=player.state;
+          return {status,currentTime,duration,seekable,buffered,error};
+        }""")
+        raise AssertionError(f'Second track did not expose the expected seekable range: {diagnostics}') from error
     first.get_by_role('button', name='Pause', exact=True).click()
     assert page.evaluate("player.state.status==='paused'")
     first.get_by_role('button', name='Shuffle').click()
