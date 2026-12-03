@@ -50,10 +50,15 @@ with sync_playwright() as playwright:
     def selected(view):return popup(view).locator('[aria-selected=true]')
     def opened(control):return control.get_attribute('aria-expanded')=='true'
     def active_label(view):return popup(view).locator('[data-active]').inner_text()
+    def display_label(control):
+        value=control.locator('.audio-choice__value')
+        assert value.is_visible()
+        return value.inner_text()
     r=rate(compact)
     assert page.locator('select').count()==0
     assert page.evaluate('new Set([...document.querySelectorAll("[role=listbox]")].map(e=>e.id)).size===4')
-    assert r.inner_text()=='1×'
+    assert page.evaluate('player.state.playbackRate===1'), page.evaluate('player.state.playbackRate')
+    assert display_label(r)=='1×', r.evaluate('e=>({text:e.innerText,html:e.innerHTML})')
     r.focus();page.keyboard.press('Enter');assert opened(r)
     assert active_label(compact)=='1×';assert selected(compact).inner_text()=='1×'
     assert r.evaluate('(e)=>document.activeElement===e')
@@ -63,7 +68,7 @@ with sync_playwright() as playwright:
     assert r.evaluate('(e)=>document.activeElement===e')
     page.keyboard.press('End');assert active_label(compact)=='2×'
     page.keyboard.press('Enter');assert not opened(r);assert page.evaluate('player.state.playbackRate')==2
-    for view in (compact,standard,expanded):assert rate(view).inner_text()=='2×'
+    for view in (compact,standard,expanded):assert display_label(rate(view))=='2×'
     r.click();page.keyboard.press('Home');assert active_label(compact)=='0.5×'
     page.keyboard.press('Tab');assert not opened(r);assert page.evaluate('player.state.playbackRate')==.5
     assert not r.evaluate('(e)=>document.activeElement===e')
@@ -75,7 +80,7 @@ with sync_playwright() as playwright:
     assert page.evaluate('player.state.playbackRate')==1.75
     popup(standard).get_by_role('option',name='1.25×',exact=True).click()
     assert page.evaluate('player.state.playbackRate')==1.25
-    assert r.inner_text()=='1.25×'
+    assert display_label(r)=='1.25×'
     # External rate changes must be reflected even while the menu is open.
     r.click();page.evaluate('player.setPlaybackRate(1.333)')
     assert opened(r) and selected(compact).inner_text()=='1.333×' and active_label(compact)=='1.333×'
