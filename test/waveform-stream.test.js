@@ -17,14 +17,21 @@ function environment(t,fetcher,decode) {
 test('aborting a stalled response read cancels the stream and settles promptly',async t=>{
   let started,canceled=0,controller;
   const reading=new Promise(resolve=>{started=resolve;});
-  const body=new ReadableStream({start(c){controller=c;},pull(){started();return new Promise(()=>{});},cancel(){canceled++;}});
+  // Disable speculative stream prefetch. pull() must correspond to an actual
+  // pending reader.read(), not a request for headers or an unlocked body.
+  const body=new ReadableStream({start(c){controller=c;},pull(){started();return new Promise(()=>{});},cancel(){canceled++;}},{highWaterMark:0});
   environment(t,async()=>new Response(body),()=>assert.fail('aborted input must not decode'));
   const abort=new AbortController();
   const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
-  await reading;abort.abort();
-  // Ensure the baseline fails instead of hanging forever.
-  const result=await Promise.race([pending.then(()=> 'resolved',error=>error.name),new Promise(resolve=>setTimeout(()=>resolve('timeout'),100))]);
-  if(result==='timeout'){controller.close();await pending.catch(()=>{});}
+  const observed=pending.then(()=> 'resolved',error=>error.name);
+  await reading;
+  assert.equal(body.locked,true,'the loader must own a pending read before abort');
+  abort.abort();
+  // Release the mutant's pending read even if cancellation was ineffective.
+  let timer;
+  const result=await Promise.race([observed,new Promise(resolve=>{timer=setTimeout(()=>resolve('timeout'),100);})]);
+  clearTimeout(timer);
+  if(result==='timeout'){controller.close();await observed;}
   assert.equal(result,'AbortError');assert.equal(canceled,1);assert.equal(body.locked,false);
 });
 
