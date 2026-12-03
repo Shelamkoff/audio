@@ -250,6 +250,9 @@ export class AudioPlayer {
       // Keep buffering until the resource actually becomes ready, pauses,
       // ends, or loses playback intent. Metadata alone does not mean play.
       if(this.#status==='loading' && media.readyState>=1)this.#status='ready';
+      // Seeking away from a completed recording can clear native ended
+      // before seeked/timeupdate arrives. Do not retain obsolete completion.
+      if(this.#status==='ended' && !this.#intent && !media.ended)this.#status='paused';
       if(this.#buffering && (!this.#intent||media.paused||media.ended||media.readyState>=3))this.#buffering=false;
     }
     const nativeSeekable=active?media.seekable:null;
@@ -443,7 +446,6 @@ export class AudioPlayer {
     const media=this.#audio(), target=this.#seekTarget(seconds);
     this.#clearScrub();
     media.currentTime=target;
-    if (this.#status==='ended' && !media.ended) this.#status='paused';
     this.#emit();
   }
   /**
@@ -485,7 +487,6 @@ export class AudioPlayer {
       const duration=effectiveDuration(media);
       if (commit) {
         media.currentTime=target;
-        if(this.#status==='ended' && !media.ended)this.#status='paused';
       }
       // Explicitly seeking to the end must not restart the recording.
       if(session.resume && !media.error && !media.ended && (!Number.isFinite(duration)||target<duration)) {
@@ -559,7 +560,6 @@ export class AudioPlayer {
     } else if (type==='playing' && this.#intent && !media.paused && !media.ended) {
       this.#status='playing';
     } else if (type==='waiting' && this.#intent) this.#buffering=true;
-    if (this.#status==='ended' && !this.#intent && !media.ended && (type==='seeked' || type==='timeupdate')) this.#status='paused';
     this.#emit();
   }
 

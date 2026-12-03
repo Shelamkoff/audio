@@ -43,6 +43,8 @@ const mutants=[
   ['player.js','do not roll back default playback rate','media.defaultPlaybackRate=defaultBefore; media.playbackRate=before;','media.playbackRate=before;'],
   ['player.js','choose the later endpoint on equal seek distance','seconds-end<=start-seconds?end:start','seconds-end<start-seconds?end:start'],
   ['player.js','publish contradictory zero duration as a known recording length','const duration = active ? effectiveDuration(media) : NaN;','const duration = active ? media.duration : NaN;'],
+  ['player.js','retain obsolete ended state after native seek completion',"if(this.#status==='ended' && !this.#intent && !media.ended)this.#status='paused';",''],
+  ['player.js','treat a pending replay as paused seek completion',"if(this.#status==='ended' && !this.#intent && !media.ended)this.#status='paused';","if(this.#status==='ended' && !media.ended)this.#status='paused';"],
   ['player.js','prevent scrub resumption on contradictory zero duration','const duration=effectiveDuration(media);','const duration=media.duration;'],
   ['player.js','publish a stale native seeking flag after a terminal error',"seeking:active && this.#status!=='error' && !media.error && media.seeking",'seeking:active && media.seeking'],
   ['player.js','seek during scrub preview','session.time=player.#seekTarget(seconds,available);player.#emit();','session.time=player.#seekTarget(seconds,available);player.#audio().currentTime=session.time;player.#emit();'],

@@ -1023,3 +1023,52 @@ test('buffering clears at native completion without consuming natural traversal 
     assert.equal(player.state.status,'playing');
   }finally{player.destroy();}
 });
+
+test('native ended flag is reconciled on any publication after a seek away from completion',async()=>{
+  for(const action of ['seek','scrub']){
+    const {player,media}=setup(list('a'));
+    try{
+      media.ready();await start(player,media);
+      media.currentTime=120;media.end();
+      assert.equal(player.state.status,'ended');
+      media.seeking=true;
+      if(action==='seek')player.seek(10);
+      else {
+        const session=player.beginScrub();session.preview(10);
+        await session.commit();
+      }
+      assert.equal(player.state.status,'ended','native completion has not cleared yet');
+      assert.equal(player.state.currentTime,10);
+      media.ended=false;media.seeking=false;
+      player.setVolume(.5);
+      assert.equal(player.state.status,'paused');
+      assert.equal(player.state.seeking,false);
+      assert.equal(player.state.currentTime,10);
+      assert.equal(media.plays.length,1);
+      const snapshot=player.state;
+      media.fire('seeked');media.fire('timeupdate');
+      assert.equal(player.state,snapshot);
+    }finally{player.destroy();}
+  }
+});
+
+test('retry of an ended recording keeps its pending playback separate from paused seek completion',async()=>{
+  const {player,media}=setup(list('a'));
+  try{
+    media.ready();await start(player,media);
+    media.currentTime=120;media.end();
+    assert.equal(player.state.status,'ended');
+    const retry=player.play();
+    const result=retry.then(()=>null,error=>error.name);
+    assert.equal(player.state.playPending,true);
+    assert.equal(player.state.status,'ended');
+    player.setMuted(true);
+    assert.equal(player.state.status,'ended');
+    media.fire('playing');
+    assert.equal(player.state.status,'playing');
+    media.plays.at(-1).resolve();
+    assert.equal(await result,null);
+    assert.equal(player.state.status,'playing');
+    assert.equal(player.state.playPending,false);
+  }finally{player.destroy();}
+});
