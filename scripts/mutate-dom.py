@@ -19,7 +19,11 @@ INTEGRATION = 'integration_contract.py'
 STYLE = 'choice_style.py'
 SCROLL = 'choice_scroll.py'
 SCALE = 'choice_scale.py'
+SIGNAL = 'audio_signal.py'
 MUTANTS = (
+    (SIGNAL, 'player.js', 'leave the decoded audio signal playing during scrub',
+     'const resume=this.#scrub?.resume ?? this.#intent;\n    this.#cancel(); media.pause();',
+     'const resume=this.#scrub?.resume ?? this.#intent;\n    this.#cancel();'),
     (VIEW, 'view.js', 'disable a valid native range when duration is unknown',
      "available && !state.isLive && range!==undefined && range.end>range.start && state.status!=='error'",
      "available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error'"),
@@ -152,9 +156,9 @@ def main():
         shutil.copytree(ROOT / 'src', workspace / 'src')
         target = workspace / 'test' / 'browser'
         target.mkdir(parents=True)
-        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE):
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE, SIGNAL):
             shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
-        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE):
+        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE, SIGNAL):
             result = run(workspace, scenario)
             if result is None or result.returncode or 'SKIP:' in result.stdout:
                 print('Baseline must pass without skips: ' + scenario, file=sys.stderr)

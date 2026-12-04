@@ -17,5 +17,5 @@
 
 ### Verification
 - Node 20.19/22/24, strict TypeScript declarations, installed npm-package boundary, curated unit/DOM/lifetime mutations and GC stress checks.
-- Browser matrix includes Chromium, Firefox, Linux WebKit and macOS WebKit. Linux WebKit native metadata failures remain a release blocker. Physical Safari/device, screen-reader and actual audio-signal acceptance remain outstanding.
+- Browser matrix includes Chromium, Firefox, Linux WebKit and macOS WebKit. Linux WebKit native metadata failures remain a release blocker. A Chromium PCM regression checks silence during stable scrub and the resumed segment; transition-transient, physical Safari/device and screen-reader acceptance remain outstanding.
 - The package is still alpha. No stable release or Rector integration is claimed.

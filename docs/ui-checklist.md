@@ -25,7 +25,7 @@ The player uses a shared native media controller. The layout, theme and timeline
 | Audio | 25 pointer movements or held-key autorepeat while paused, zero native seek writes; one paused write on release, resume once unless target is the end | instrumented actual HTMLMediaElement in browser |
 | Recovery | Escape, external selection, paused click, touch tap and stale sessions | controller and browser tests |
 
-Use `python test/browser/scrub.py` with the selected Playwright browser. Set `AUDIO_DARK_SCREENSHOT` and `AUDIO_LIGHT_SCREENSHOT` to capture rendered evidence. Browser tests instrument native media calls, but they do not record or measure audible distortion. Screen-reader checks, physical mobile Safari testing and a full WCAG audit are separate acceptance work.
+Use `python test/browser/scrub.py` with the selected Playwright browser. Set `AUDIO_DARK_SCREENSHOT` and `AUDIO_LIGHT_SCREENSHOT` to capture rendered evidence. Browser tests instrument native media calls. The separate Chromium PCM regression measures decoded input silence during stable preview and verifies the resumed segment; it does not measure audible transition transients or physical output. Screen-reader checks, physical mobile Safari testing and a full WCAG audit are separate acceptance work.
 
 ## Custom selectors and density
 
@@ -85,3 +85,7 @@ The native volume range uses `step="any"` to represent every effective finite co
 Both native range inputs remember their last assigned target, effective numeric readback and bounds. This avoids repeated writes when native decimal serialization rounds a double, without treating a subsequent user edit as an unchanged representation. A successful volume command that maps back to the same effective value must still reconcile the initiating input, even when no new snapshot is emitted. Deterministic 15-significant-digit range setters test this path in two views and during scrub; the real-engine volume probe remains separate.
 
 A successful direct seek from assistive/native input can resolve to the existing native position. The initiating view explicitly reconciles that unchanged snapshot; it never creates another seek or an artificial state notification. The lifecycle regression uses two real mounted views and a controlled currentTime setter to exercise unchanged, changed and rejected operations, with exact seek-write counts and range-fill assertions.
+
+## Decoded signal acceptance
+
+`python test/browser/audio_signal.py` (Chromium) generates a real PCM WAV with a 220 Hz first segment and an 880 Hz second segment. It routes the owned HTMLAudioElement through a Web Audio input meter (a test-only ScriptProcessorNode for the offline fixture) without audible output. The scenario confirms nonzero decoded signal before scrubbing, zero native seek writes during 25 previews, stable preview peak at most 1e-4 and RMS at most 1e-5, a single native seek at commit, and resumed signal matching the second frequency. The curated browser mutation gate removes the native pause from beginScrub and requires the measured signal assertion to fail. The fixture samples stable windows after pipeline settling, not sample-accurate transients at pause/resume boundaries. It does not claim subjective or physical-device click-free output.

@@ -110,6 +110,8 @@ jobs:
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/scrub.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
+      - run: python test/browser/audio_signal.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: python test/browser/choice.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: python test/browser/choice_style.py
