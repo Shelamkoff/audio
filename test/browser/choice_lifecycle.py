@@ -149,6 +149,43 @@ with sync_playwright() as playwright:
     page.keyboard.press('Enter')
     assert page.evaluate("choiceClosed()&&selected.length===1&&selected[0]==='b'")
     page.evaluate('c.destroy()')
+    # Each independently loaded module starts its own counter. Detached
+    # controls mounted into a common closed shadow tree must still resolve
+    # both ARIA references to their own panel and option.
+    identifiers=page.evaluate('''async source=>{
+      const urls=[0,1].map(()=>URL.createObjectURL(new Blob([source],{type:'text/javascript'})));
+      const a=await import(urls[0]),b=await import(urls[1]);
+      for(const url of urls)URL.revokeObjectURL(url);
+      const host=document.createElement('div'),shadow=host.attachShadow({mode:'closed'});
+      const selected=[],original=HTMLElement.prototype.showPopover;
+      let first,second,third;
+      try{
+        // Exercise the same identifier contract in inline fallback without
+        // depending on native popover focus behavior in a closed root.
+        HTMLElement.prototype.showPopover=undefined;
+        first=a.createChoice(document,'First',v=>selected.push(v));
+        second=b.createChoice(document,'Second',v=>selected.push(v));
+        third=a.createChoice(document,'Third',v=>selected.push(v));
+      }finally{HTMLElement.prototype.showPopover=original;}
+      const controls=[first,second,third];
+      try{
+        for(const c of controls)c.update(options,'a');
+        for(const c of controls)shadow.append(c.element);
+        document.body.append(host);
+        const ids=[...shadow.querySelectorAll('[id]')].map(node=>node.id);
+        const panels=controls.every(c=>shadow.getElementById(c.trigger.getAttribute('aria-controls'))===c.element.querySelector('[role=listbox]'));
+        const descendants=[];
+        for(const c of controls){
+          c.trigger.click();
+          const id=c.trigger.getAttribute('aria-activedescendant');
+          descendants.push(id!==null&&shadow.getElementById(id)===c.element.querySelector('[data-active]'));
+          c.close();
+        }
+        return {count:ids.length,unique:new Set(ids).size,panels,descendants,selected};
+      }finally{for(const c of controls)c.destroy();host.remove();}
+    }''',source)
+    assert identifiers=={'count':9,'unique':9,'panels':True,'descendants':[True,True,True],'selected':[]}, identifiers
+    print('PASS: independent module copies and detached controls have unique ARIA references in a closed shadow tree')
     assert not errors, errors
     print('PASS: normal controlled fallback selection and no uncaught errors')
     browser.close()

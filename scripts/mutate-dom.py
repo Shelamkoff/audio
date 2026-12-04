@@ -29,6 +29,8 @@ MUTANTS = (
      "available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error'"),
     (VIEW, 'view.js', 'associate internal range controls with the host form',
      "node.setAttribute('form','');", ''),
+    (CHOICE, 'view-choice.js', 'reuse the same choice ID namespace across module copies',
+     "panel.id='audio-choice-'+choiceNamespace(doc)+'-'+(++nextId);", "panel.id='audio-choice-'+(++nextId);"),
     (VIEW, 'view.js', 'read document focus instead of shadow focus',
      'const focused=treeFocus(), documentFocus=doc.activeElement;',
      'const focused=doc.activeElement, documentFocus=doc.activeElement;'),

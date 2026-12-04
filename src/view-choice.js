@@ -1,5 +1,19 @@
 /** @typedef {Readonly<{value:string,label:string}>} Choice */
 let nextId=0;
+/** @type {string|null} */
+let namespace=null;
+
+/** @param {Document} doc */
+function choiceNamespace(doc) {
+  // Module copies can share a document or a closed shadow tree, including
+  // while detached. A counter alone cannot distinguish their ID references.
+  // getRandomValues is also available in non-secure browser contexts.
+  if(namespace===null){
+    const words=(doc.defaultView?.crypto??globalThis.crypto).getRandomValues(new Uint32Array(4));
+    namespace=Array.from(words,word=>word.toString(16).padStart(8,'0')).join('');
+  }
+  return namespace;
+}
 
 /**
  * Internal, controlled select-only combobox. The active option is separate
@@ -17,7 +31,7 @@ export function createChoice(doc,label,onSelect) {
   const display=doc.createElement('span');display.className='audio-choice__value';
   const arrow=doc.createElement('span');arrow.className='audio-choice__arrow';arrow.setAttribute('aria-hidden','true');trigger.append(display,arrow);
   const panel=doc.createElement('div');panel.className='audio-choice__panel';panel.setAttribute('role','listbox');panel.setAttribute('aria-label',label);
-  do {panel.id='audio-choice-'+(++nextId);} while(doc.getElementById(panel.id));
+  do {panel.id='audio-choice-'+choiceNamespace(doc)+'-'+(++nextId);} while(doc.getElementById(panel.id));
   trigger.setAttribute('aria-controls',panel.id);
   const topLayer=typeof panel.showPopover==='function' && typeof panel.hidePopover==='function';
   if(topLayer)panel.setAttribute('popover','manual');else panel.hidden=true;
