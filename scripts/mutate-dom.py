@@ -75,6 +75,8 @@ MUTANTS = (
      'const changed=peaks!==current;'),
     (VIEW, 'view-graphics.js', 'ignore changed samples with unchanged array length',
      '||peaks.some((peak,i)=>peak!==current?.[i])', ''),
+    (INTEGRATION, 'view.js', 'replay a reported native playback rejection as a generic action error',
+     'disposed || isReportedPlaybackFailure(error) ||', 'disposed ||'),
     (INTEGRATION, 'view.js', 'round arbitrary native volume to a one-percent grid',
      "volume.step='any';", "volume.step='0.01';"),
     (INTEGRATION, 'view.js', 'write the unchanged volume input on every publication',

@@ -122,10 +122,21 @@ function nativeFailure(code) {
     default: return Object.freeze({code:'unknown',message:'Audio playback failed',recoverable:true});
   }
 }
+// Playback failures are already represented in the immutable state. Their
+// public exception identity lets the view distinguish them from local action
+// failures without comparing exception names or retaining requests.
+/** @type {WeakSet<DOMException>} */
+const reportedPlaybackFailures=new WeakSet();
+/** @param {unknown} error */
+export function isReportedPlaybackFailure(error) {
+  return typeof error==='object'&&error!==null&&reportedPlaybackFailures.has(/** @type {DOMException} */ (error));
+}
 /** @param {PlaybackFailure} error */
 function asException(error) {
   const names = {aborted:'AbortError',network:'NetworkError',decode:'EncodingError',unsupported:'NotSupportedError','not-allowed':'NotAllowedError',unknown:'OperationError'};
-  return failure(names[error.code], error.message);
+  const exception=failure(names[error.code],error.message);
+  reportedPlaybackFailures.add(exception);
+  return exception;
 }
 /** @param {unknown} error @returns {PlaybackFailure} */
 function playFailure(error) {

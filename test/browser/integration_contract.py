@@ -187,6 +187,53 @@ with sync_playwright() as playwright:
     page.evaluate('secondView.destroy();secondHolder.remove();delete ownedMedia.volume;view.destroy();player.destroy()')
     print('PASS: exact fractional volume, native keyboard input, no redundant slider writes and rejected command rollback')
 
+    # Controller-originated failures are represented by state, not by a
+    # second generic view error. A host may synchronously retry the same
+    # resource from the failure notification before the old promise reacts.
+    same_source=page.evaluate('''async()=>{
+      setup();
+      const p=player,m=ownedMedia;
+      const status=host.querySelector('.audio-player__status'),messages=[];
+      const descriptor=Object.getOwnPropertyDescriptor(Node.prototype,'textContent');
+      Object.defineProperty(status,'textContent',{get(){return descriptor.get.call(this);},
+        set(value){messages.push(value);descriptor.set.call(this,value);}});
+      let paused=true,attempts=[],retry=null,retried=false;
+      Object.defineProperties(m,{
+        paused:{configurable:true,get:()=>paused},
+        readyState:{configurable:true,get:()=>4},
+        error:{configurable:true,get:()=>null}
+      });
+      m.play=()=>{paused=false;return new Promise((resolve,reject)=>attempts.push({resolve,reject}));};
+      m.pause=()=>{paused=true;};
+      const off=p.subscribe(state=>{
+        if(state.error&&!retried){retried=true;retry=p.play();void retry.catch(()=>{});}
+      });
+      const play=host.querySelector('.audio-player__button--primary');
+      try{
+        play.click();paused=true;
+        attempts[0].reject(new DOMException('first attempt denied','NotAllowedError'));
+        for(let i=0;i<8;i++)await Promise.resolve();
+        const pending={attempts:attempts.length,pending:p.state.playPending,error:p.state.error,
+          message:status.textContent,stale:messages.includes('Unable to complete audio action')};
+        if(attempts[1]){attempts[1].resolve();await retry;}
+        for(let i=0;i<8;i++)await Promise.resolve();
+        const success={status:p.state.status,hidden:status.hidden,error:p.state.error};
+        p.pause();play.click();paused=true;
+        attempts.at(-1).reject(new DOMException('current attempt denied','NotAllowedError'));
+        for(let i=0;i<8;i++)await Promise.resolve();
+        return {pending,success,current:{code:p.state.error?.code,message:status.textContent},
+          stale:messages.includes('Unable to complete audio action')};
+      }finally{
+        off();for(const attempt of attempts)attempt.resolve();
+        view.destroy();p.destroy();
+      }
+    }''')
+    assert same_source['pending']=={'attempts':2,'pending':True,'error':None,'message':'','stale':False}, same_source
+    assert same_source['success']=={'status':'playing','hidden':True,'error':None}, same_source
+    assert same_source['current']=={'code':'not-allowed','message':'Playback requires permission or a user gesture'}, same_source
+    assert same_source['stale'] is False, same_source
+    print('PASS: same-source host retry suppresses stale native rejection, current error remains localized')
+
     # Mount failure must release all window listeners and preserve host content.
     # A host may destroy a player synchronously while its view options are read.
     failed = page.evaluate('''()=>{

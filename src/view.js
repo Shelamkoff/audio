@@ -1,5 +1,6 @@
 import { createTimelineGraphic, setControlIcon } from './view-graphics.js';
 import { createChoice } from './view-choice.js';
+import { isReportedPlaybackFailure } from './player.js';
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./player.js').PlayerState} PlayerState */
@@ -243,7 +244,10 @@ export function mountAudioPlayer(holder, player, options = {}) {
   }
   /** @param {unknown} error */
   function onError(error) {
-    if (disposed || (error && typeof error==='object' && 'name' in error && error.name==='AbortError')) return;
+    // Native play rejections are published by the controller itself. Do
+    // not replay a rejected old attempt as a local error after a host retry
+    // of the same source, or overwrite the controller's current message.
+    if (disposed || isReportedPlaybackFailure(error) || (error && typeof error==='object' && 'name' in error && error.name==='AbortError')) return;
     update(player.state);if(disposed)return;localError=text.error;updateStatus(player.state);
   }
   function clearAction() {
