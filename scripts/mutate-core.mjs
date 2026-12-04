@@ -89,6 +89,8 @@ const mutants=[
   ['waveform-loader.js','do not limit the waiting analysis queue','if(waitingAnalyses.size>=waitingLimit)throw','if(false)throw'],
   ['waveform-loader.js','retain canceled waiters in the admission queue','waitingAnalyses.delete(grant);',''],
   ['waveform-loader.js','treat synthetic abort as queued analysis cancellation','if(!signal?.aborted)return;',''],
+  ['waveform-loader.js','release an active Blob read slot on public cancellation','releaseAfterNative(nativeRead);ownsSlot=false;',''],
+  ['waveform-loader.js','release admission between a successful Blob read and decode','try{bytes=await abortable(nativeRead,signal);}','try{bytes=await abortable(nativeRead,signal);releaseAnalysis();}'],
   ['waveform-loader.js','release an active decode slot on public cancellation','ownsSlot=false; // Native settlement now owns release.',''],
   ['waveform-loader.js','never release the slot after native decoder rejection','void native.then(releaseAnalysis,releaseAnalysis);','void native.then(releaseAnalysis,()=>{});'],
   ['waveform-loader.js','leak a slot on predecode cancellation or failure','} finally {if(ownsSlot)releaseAnalysis();}','} finally {}'],

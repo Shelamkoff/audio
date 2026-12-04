@@ -5,8 +5,8 @@ import { publishWaveform } from './player.js';
 /** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal}} WaveformLoadOptions */
 
 // A module instance shares a bounded FIFO across all built-in analyses.
-// Acquire before reading encoded bytes. A canceled native decode continues
-// to own its slot until actual native settlement, not public cancellation.
+// Acquire before reading encoded bytes. A canceled native Blob read or
+// decode continues to own its slot until actual native settlement.
 const activeLimit=2,waitingLimit=64;
 let activeAnalyses=0;
 /** @type {Set<()=>void>} */
@@ -63,9 +63,9 @@ function acquireAnalysis(signal) {
 /**
  * The pending native promise must not capture the caller's signal, encoded
  * bytes, decoder or wrapper promise through the scheduler's release handler.
- * @param {Promise<AudioBuffer>} native
+ * @param {Promise<unknown>} native
  */
-function releaseAfterDecode(native) {
+function releaseAfterNative(native) {
   void native.then(releaseAnalysis,releaseAnalysis);
 }
 /** @param {unknown} value @param {string} name */
@@ -209,13 +209,25 @@ export async function loadAudioWaveform(source, options = {}) {
     if(waiting)await waiting;
     ownsSlot=true;
     signal?.throwIfAborted();
-    const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(Blob.prototype.arrayBuffer.call(source),signal);
+    let bytes;
+    if(typeof source==='string')bytes=await readUrl(/** @type {string} */ (url),maxBytes,signal);
+    else {
+      // Blob.arrayBuffer cannot be interrupted. If the public wrapper
+      // rejects while it is pending, keep admission with the native read.
+      // Successful reads retain the same slot through decoder creation.
+      const nativeRead=Blob.prototype.arrayBuffer.call(source);
+      try{bytes=await abortable(nativeRead,signal);}
+      catch(error){
+        releaseAfterNative(nativeRead);ownsSlot=false;
+        throw error;
+      }
+    }
     signal?.throwIfAborted();
     if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
     if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
     const decoder = new OfflineAudioContext(1,1,16000);
     const native=decoder.decodeAudioData(bytes);
-    releaseAfterDecode(native);
+    releaseAfterNative(native);
     ownsSlot=false; // Native settlement now owns release.
     const audio = await abortable(native,signal);
     signal?.throwIfAborted();

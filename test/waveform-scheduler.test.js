@@ -32,11 +32,11 @@ function fixture(t){
       native.push(job);return promise;
     }
   };
-  function request(id,blockAbort=false){
+  function request(id,blockAbort=false,source='https://example.test/'+id){
     const controller=new AbortController();
     if(blockAbort)controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
     const entry={id,controller,outcome:null};
-    const observed=loadAudioWaveform('https://example.test/'+id,{signal:controller.signal})
+    const observed=loadAudioWaveform(source,{signal:controller.signal})
       .then(value=>{entry.outcome={value};},error=>{entry.outcome={error};});
     entry.observed=observed;requests.push(entry);return entry;
   }
@@ -184,4 +184,75 @@ test('native dependent signals promptly remove blocked-abort waiters without rel
   await Promise.all([a,b,c,d].map(x=>x.observed));
   assert.deepEqual(d.outcome,{value:[.5]});
   assert.equal(f.maximum,2);
+});
+
+test('canceled native Blob reads keep admission until settlement and successful reads transfer it to decode',async t=>{
+  const f=fixture(t);
+  const previousRead=Blob.prototype.arrayBuffer;
+  const reads=[],requests=[];
+  function blobRequest(id){
+    const entry=f.request(id,false,new Blob([id]));requests.push(entry);return entry;
+  }
+  function urlRequest(id){const entry=f.request(id);requests.push(entry);return entry;}
+  const bytes=id=>new TextEncoder().encode(id).buffer;
+  Blob.prototype.arrayBuffer=function(){
+    let resolve,reject;
+    const promise=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+    reads.push({resolve,reject});return promise;
+  };
+  try{
+    const a=blobRequest('a'),b=blobRequest('b');
+    await until(()=>reads.length>=2,'two active Blob reads');
+    const c=blobRequest('c'),d=urlRequest('d');
+    await tick();assert.equal(reads.length,2);assert.deepEqual(f.fetched,[]);
+    const reason=Error('cancel native Blob read');
+    a.controller.abort(reason);b.controller.abort(reason);await tick();
+    assert.equal(a.outcome?.error,reason);assert.equal(b.outcome?.error,reason);
+    assert.equal(reads.length,2,'public cancellation must not start another native Blob read');
+    assert.deepEqual(f.fetched,[],'canceled native reads still occupy both slots');
+    reads[0].resolve(bytes('obsolete-a'));
+    await until(()=>reads.length>=3,'native read fulfillment releases one slot');
+    assert.equal(f.native.length,0,'obsolete bytes must not reach decode');
+    assert.deepEqual(f.fetched,[]);
+    reads[1].reject(Error('obsolete read failure'));
+    await until(()=>f.native.length>=1,'native read rejection releases the other slot');
+    assert.deepEqual(f.fetched,['d']);assert.equal(f.native[0].id,'d');
+    const e=urlRequest('e');
+    reads[2].resolve(bytes('c'));
+    await until(()=>f.native.length>=2,'successful Blob read proceeds to native decode');
+    assert.equal(f.native[1].id,'c');
+    assert.deepEqual(f.fetched,['d'],'read-to-decode handoff must not grant an extra slot');
+    f.native[0].settle();
+    await until(()=>f.native.length>=3,'next waiter starts after actual native decode settlement');
+    assert.deepEqual(f.fetched,['d','e']);assert.equal(f.native[2].id,'e');
+    f.native[1].settle();f.native[2].settle();
+    await Promise.all(requests.map(entry=>entry.observed));
+    assert.deepEqual(c.outcome,{value:[.5]});assert.deepEqual(d.outcome,{value:[.5]});assert.deepEqual(e.outcome,{value:[.5]});
+    assert.equal(f.maximum,2);
+  }finally{
+    for(const entry of requests)entry.controller.abort();
+    for(const read of reads)read.resolve(bytes('cleanup'));
+    Blob.prototype.arrayBuffer=previousRead;
+    await tick();
+  }
+});
+
+test('synchronous and asynchronous Blob read failures release admission without starting a decoder',async t=>{
+  const f=fixture(t),previousRead=Blob.prototype.arrayBuffer;
+  let count=0;
+  try{
+    Blob.prototype.arrayBuffer=function(){
+      if(count++===0)throw Error('synchronous Blob failure');
+      return Promise.reject(Error('asynchronous Blob failure'));
+    };
+    const a=f.request('a',false,new Blob(['a'])),b=f.request('b',false,new Blob(['b']));
+    const c=f.request('c'),d=f.request('d');
+    await until(()=>f.native.length>=2,'both failed reads release their slots');
+    assert.equal(a.outcome?.error?.message,'synchronous Blob failure');
+    assert.equal(b.outcome?.error?.message,'asynchronous Blob failure');
+    assert.deepEqual(f.native.map(job=>job.id),['c','d']);
+    f.native[0].settle();f.native[1].settle();
+    await Promise.all([a,b,c,d].map(entry=>entry.observed));
+    assert.deepEqual(c.outcome,{value:[.5]});assert.deepEqual(d.outcome,{value:[.5]});
+  }finally{Blob.prototype.arrayBuffer=previousRead;}
 });
