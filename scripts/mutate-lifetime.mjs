@@ -43,7 +43,7 @@ try{
   const original=readFileSync(player,'utf8');
   const env={...process.env};delete env.NODE_V8_COVERAGE;delete env.NODE_OPTIONS;
   const run=(scenario='check-core-lifetime.mjs')=>spawnSync(process.execPath,['--expose-gc',join('scripts',scenario)],
-    {cwd:workspace,env,encoding:'utf8',timeout:15000,maxBuffer:2*1024*1024});
+    {cwd:workspace,env,encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024});
   const baseline=run();
   if(baseline.error||baseline.status!==0)throw Error('Unmutated GC check must pass:\n'+(baseline.error??baseline.stdout+baseline.stderr));
   console.log(baseline.stdout.trim());

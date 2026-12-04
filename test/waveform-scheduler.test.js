@@ -1,0 +1,160 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadAudioWaveform } from '../src/index.js';
+
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+async function until(predicate,message){
+  for(let i=0;i<100&&!predicate();i++)await tick();
+  assert.ok(predicate(),message);
+}
+const pcm=()=>({duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)});
+
+function fixture(t){
+  const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
+  const fetched=[],native=[],requests=[];
+  let active=0,maximum=0;
+  let fetchOverride=null,decodeOverride=null;
+  globalThis.fetch=async url=>{
+    const id=new URL(url).pathname.slice(1);fetched.push(id);
+    return fetchOverride?fetchOverride(id):new Response(new TextEncoder().encode(id));
+  };
+  globalThis.OfflineAudioContext=class{
+    decodeAudioData(bytes){
+      const id=new TextDecoder().decode(bytes);
+      if(decodeOverride){const result=decodeOverride(id);if(result!==undefined)return result;}
+      active++;maximum=Math.max(maximum,active);
+      let resolve,reject;
+      const promise=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+      const job={id,promise,done:false,settle(fail=false){
+        if(job.done)return;job.done=true;active--;
+        if(fail)reject(Error('native failure '+id));else resolve(pcm());
+      }};
+      native.push(job);return promise;
+    }
+  };
+  function request(id){
+    const controller=new AbortController();
+    const entry={id,controller,outcome:null};
+    const observed=loadAudioWaveform('https://example.test/'+id,{signal:controller.signal})
+      .then(value=>{entry.outcome={value};},error=>{entry.outcome={error};});
+    entry.observed=observed;requests.push(entry);return entry;
+  }
+  t.after(async()=>{
+    for(const entry of requests)entry.controller.abort();
+    for(let i=0;i<4;i++){for(const job of native)job.settle();await tick();}
+    globalThis.fetch=previousFetch;
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;
+    else globalThis.OfflineAudioContext=previousDecoder;
+  });
+  return {fetched,native,request,get maximum(){return maximum;},
+    overrideFetch(fn){fetchOverride=fn;},overrideDecode(fn){decodeOverride=fn;}};
+}
+
+test('scheduler bounds native decoding across requests, preserves FIFO, and removes canceled waiters',async t=>{
+  const f=fixture(t);
+  const a=f.request('a'),b=f.request('b');
+  await until(()=>f.native.length>=2,'two active native decoders');
+  const c=f.request('c'),d=f.request('d'),e=f.request('e');
+  await tick();
+  assert.deepEqual(f.fetched,['a','b'],'queued jobs must not allocate encoded buffers');
+  assert.equal(f.native.length,2);
+  // A synthetic event cannot cancel the queued job or remove its listener.
+  c.controller.signal.dispatchEvent(new Event('abort'));await tick();
+  assert.equal(c.outcome,null);
+  const why=Error('superseded');
+  a.controller.abort(why);c.controller.abort(why);await tick();
+  assert.equal(a.outcome?.error,why);
+  assert.equal(c.outcome?.error,why);
+  assert.deepEqual(f.fetched,['a','b'],'public cancellation must not release the active decoder slot');
+  f.native[1].settle();
+  await until(()=>f.native.length>=3,'first surviving waiter starts');
+  assert.deepEqual(f.fetched,['a','b','d']);
+  assert.deepEqual(b.outcome,{value:[.5]});
+  f.native[0].settle(true); // late native rejection releases exactly one slot
+  await until(()=>f.native.length>=4,'second surviving waiter starts');
+  assert.deepEqual(f.fetched,['a','b','d','e']);
+  assert.equal(a.outcome?.error,why);
+  f.native[2].settle();f.native[3].settle();
+  await Promise.all([a,b,c,d,e].map(x=>x.observed));
+  assert.deepEqual(d.outcome,{value:[.5]});assert.deepEqual(e.outcome,{value:[.5]});
+  assert.equal(f.maximum,2);
+  const next=f.request('next');
+  await until(()=>f.native.length>=5,'slots are reusable after both outcomes');
+  f.native[4].settle();await next.observed;
+  assert.deepEqual(next.outcome,{value:[.5]});
+});
+
+test('queued analysis admission is bounded and cancellation immediately frees a waiting position',async t=>{
+  const f=fixture(t);
+  const a=f.request('active-a'),b=f.request('active-b');
+  await until(()=>f.native.length>=2,'two active native decoders');
+  const waiting=Array.from({length:64},(_,i)=>f.request('queued-'+i));
+  const overflow=f.request('overflow');
+  await tick();
+  assert.equal(overflow.outcome?.error?.name,'QuotaExceededError');
+  assert.equal(f.fetched.length,2);
+  waiting[0].controller.abort();await tick();
+  assert.equal(waiting[0].outcome?.error?.name,'AbortError');
+  const replacement=f.request('replacement');await tick();
+  assert.equal(replacement.outcome,null,'cancellation must release queue capacity');
+  // No canceled waiter can later start, even when both active jobs settle.
+  for(const entry of [...waiting,replacement])entry.controller.abort();
+  f.native[0].settle();f.native[1].settle(true);
+  await Promise.all([a,b,...waiting,replacement].map(x=>x.observed));
+  assert.deepEqual(f.fetched,['active-a','active-b']);
+  assert.equal(b.outcome?.error?.message,'native failure active-b');
+  const next=f.request('after-drain');
+  await until(()=>f.native.length>=3,'queue was fully drained');
+  f.native[2].settle();await next.observed;
+  assert.deepEqual(next.outcome,{value:[.5]});
+});
+
+test('failure and abort before native decode release their analysis slots',async t=>{
+  const f=fixture(t);
+  let finishFetch;
+  const stalled=new Promise(resolve=>{finishFetch=resolve;});
+  let responseCanceled=0;
+  f.overrideFetch(id=>{
+    if(id==='stalled')return stalled;
+    if(id==='fetch-failure')throw Error('fetch failure');
+    return new Response(new TextEncoder().encode(id));
+  });
+  f.overrideDecode(id=>{if(id==='decode-throw')throw Error('synchronous decode failure');});
+  const a=f.request('stalled'),b=f.request('active');
+  await until(()=>f.native.length>=1&&f.fetched.length>=2,'one active fetch and one decoder');
+  const failedFetch=f.request('fetch-failure'),failedDecode=f.request('decode-throw'),next=f.request('next');
+  try{
+    await tick();assert.deepEqual(f.fetched,['stalled','active']);
+    a.controller.abort();
+    await until(()=>f.native.length>=2,'pre-decode cancellation and failures free slots');
+    assert.deepEqual(f.fetched,['stalled','active','fetch-failure','decode-throw','next']);
+    assert.equal(a.outcome?.error?.name,'AbortError');
+    assert.equal(failedFetch.outcome?.error?.message,'fetch failure');
+    assert.equal(failedDecode.outcome?.error?.message,'synchronous decode failure');
+    assert.equal(f.native[1].id,'next');
+    f.native[0].settle();f.native[1].settle();
+    await Promise.all([a,b,failedFetch,failedDecode,next].map(x=>x.observed));
+    assert.deepEqual(next.outcome,{value:[.5]});
+  }finally{
+    finishFetch(new Response(new ReadableStream({cancel(){responseCanceled++;}})));
+    await tick();
+  }
+  assert.equal(responseCanceled,1,'late canceled fetch body must be released');
+});
+
+test('a queued request aborted immediately after being granted never reads its source',async t=>{
+  const f=fixture(t);
+  const a=f.request('a'),b=f.request('b');
+  await until(()=>f.native.length>=2,'two active native decoders');
+  const c=f.request('c'),d=f.request('d');
+  f.native[0].settle();
+  // Native settlement grants c in a microtask; this abort runs before its
+  // awaited admission continuation starts reading.
+  queueMicrotask(()=>c.controller.abort());
+  await until(()=>f.native.length>=3,'the next viable request takes the released slot');
+  assert.equal(c.outcome?.error?.name,'AbortError');
+  assert.deepEqual(f.fetched,['a','b','d']);
+  f.native[1].settle();f.native[2].settle();
+  await Promise.all([a,b,c,d].map(x=>x.observed));
+  assert.deepEqual(d.outcome,{value:[.5]});
+});

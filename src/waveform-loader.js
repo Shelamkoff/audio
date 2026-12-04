@@ -3,6 +3,58 @@ import { resolveMediaUrl } from './playlist.js';
 import { publishWaveform } from './player.js';
 
 /** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal}} WaveformLoadOptions */
+
+// A module instance shares a bounded FIFO across all built-in analyses.
+// Acquire before reading encoded bytes. A canceled native decode continues
+// to own its slot until actual native settlement, not public cancellation.
+const activeLimit=2,waitingLimit=64;
+let activeAnalyses=0;
+/** @type {Set<()=>void>} */
+const waitingAnalyses=new Set();
+
+function releaseAnalysis() {
+  activeAnalyses--;
+  for(const grant of waitingAnalyses){
+    if(activeAnalyses>=activeLimit)break;
+    grant();
+  }
+}
+
+/** @param {AbortSignal|undefined} signal @returns {Promise<void>|null} */
+function acquireAnalysis(signal) {
+  signal?.throwIfAborted();
+  if(activeAnalyses<activeLimit && waitingAnalyses.size===0){
+    activeAnalyses++;
+    return null;
+  }
+  if(waitingAnalyses.size>=waitingLimit)throw new DOMException('Too many queued waveform analyses','QuotaExceededError');
+  return new Promise((resolve,reject)=>{
+    const cleanup=()=>{
+      waitingAnalyses.delete(grant);
+      signal?.removeEventListener('abort',abort);
+    };
+    const abort=()=>{
+      if(!signal?.aborted)return;
+      cleanup();reject(signal.reason);
+    };
+    const grant=()=>{
+      cleanup();
+      if(signal?.aborted){reject(signal.reason);return;}
+      activeAnalyses++;resolve();
+    };
+    waitingAnalyses.add(grant);
+    signal?.addEventListener('abort',abort);
+  });
+}
+
+/**
+ * The pending native promise must not capture the caller's signal, encoded
+ * bytes, decoder or wrapper promise through the scheduler's release handler.
+ * @param {Promise<AudioBuffer>} native
+ */
+function releaseAfterDecode(native) {
+  void native.then(releaseAnalysis,releaseAnalysis);
+}
 /** @param {unknown} value @param {string} name */
 function positiveInteger(value, name) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new TypeError('Invalid ' + name);
@@ -136,13 +188,21 @@ export async function loadAudioWaveform(source, options = {}) {
   }
   if (typeof OfflineAudioContext==='undefined') throw new DOMException('Offline audio decoding is unavailable','NotSupportedError');
   const url = typeof source==='string' ? resolveMediaUrl(source,typeof document==='undefined'?undefined:document.baseURI) : null;
+  let ownsSlot=false;
   try {
+    const waiting=acquireAnalysis(signal);
+    if(waiting)await waiting;
+    ownsSlot=true;
+    signal?.throwIfAborted();
     const bytes = typeof source==='string' ? await readUrl(/** @type {string} */ (url),maxBytes,signal) : await abortable(Blob.prototype.arrayBuffer.call(source),signal);
     signal?.throwIfAborted();
     if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
     if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
     const decoder = new OfflineAudioContext(1,1,16000);
-    const audio = await abortable(decoder.decodeAudioData(bytes),signal);
+    const native=decoder.decodeAudioData(bytes);
+    releaseAfterDecode(native);
+    ownsSlot=false; // Native settlement now owns release.
+    const audio = await abortable(native,signal);
     signal?.throwIfAborted();
     if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
     return createWaveformPeaks(Array.from({length:audio.numberOfChannels},(_,index)=>audio.getChannelData(index)),bins);
@@ -150,7 +210,7 @@ export async function loadAudioWaveform(source, options = {}) {
     // At the public async boundary, cancellation has the same precedence
     // for fetch, Blob reads and decode as it has for pending stream reads.
     signal?.throwIfAborted();throw error;
-  }
+  } finally {if(ownsSlot)releaseAnalysis();}
 }
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
