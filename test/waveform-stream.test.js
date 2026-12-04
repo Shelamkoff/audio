@@ -50,6 +50,27 @@ test('copies every fragmented chunk into the exact-length decoder input',async t
   assert.equal(body.locked,false);
 });
 
+test('copies the boundary chunk before yielding to a producer that reuses its buffer',async t=>{
+  const boundary=Uint8Array.of(7);
+  let count=0,timer,reused=false;
+  t.after(()=>clearTimeout(timer));
+  const body=new ReadableStream({pull(c){
+    count++;
+    if(count<512){c.enqueue(Uint8Array.of(1));return;}
+    c.enqueue(boundary);
+    // This task was queued before the loader schedules its fairness yield.
+    timer=setTimeout(()=>{boundary[0]=255;reused=true;},0);
+    c.close();
+  }},{highWaterMark:0});
+  environment(t,async()=>new Response(body),bytes=>{
+    assert.equal(reused,true,'the producer task must run before decode');
+    assert.equal(boundary[0],255);
+    assert.deepEqual(new Uint8Array(bytes),Uint8Array.from({length:512},(_,i)=>i===511?7:1));
+  });
+  assert.deepEqual(await loadAudioWaveform('https://example.test/a.wav'),[.5]);
+  assert.equal(body.locked,false);
+});
+
 test('stream byte limit is enforced before decoding even after capacity growth',async t=>{
   let canceled=0,count=0;
   const body=new ReadableStream({pull(c){count++;c.enqueue(new Uint8Array(4096));},cancel(){canceled++;}});

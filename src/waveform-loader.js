@@ -168,6 +168,18 @@ async function readUrl(url, maxBytes, signal) {
       signal?.throwIfAborted();
       if (done) break;
       if (value.byteLength > maxBytes - length) throw new RangeError('Audio file exceeds the encoded byte limit');
+      // Copy a received chunk before yielding to the task queue. A custom
+      // response producer can reuse its buffer as soon as its task runs.
+      if (value.byteLength !== 0) {
+        const required=length+value.byteLength;
+        // Bound capacity by the encoded byte limit and avoid retaining one
+        // allocation/reference per network chunk, however fragmented the stream.
+        if (required>buffer.byteLength) {
+          const next=new Uint8Array(Math.min(maxBytes,Math.max(required,buffer.byteLength*2,8192)));
+          next.set(buffer.subarray(0,length));buffer=next;
+        }
+        buffer.set(value,length);length=required;
+      }
       // A producer can satisfy reads immediately without yielding to tasks.
       // Let UI/timer abort delivery run even for zero-byte fragments. The
       // wrapper also observes cancellation if a background timer is delayed.
@@ -176,15 +188,6 @@ async function readUrl(url, maxBytes, signal) {
         await yieldReadTask(signal);
         signal?.throwIfAborted();
       }
-      if (value.byteLength === 0) continue;
-      const required=length+value.byteLength;
-      // Bound capacity by the encoded byte limit and avoid retaining one
-      // allocation/reference per network chunk, however fragmented the stream.
-      if (required>buffer.byteLength) {
-        const next=new Uint8Array(Math.min(maxBytes,Math.max(required,buffer.byteLength*2,8192)));
-        next.set(buffer.subarray(0,length));buffer=next;
-      }
-      buffer.set(value,length);length=required;
     }
   } catch (error) {
     void reader.cancel().catch(() => {});
