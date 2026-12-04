@@ -141,10 +141,10 @@ For the initial setup, open the repository's **Settings → Pages** and select *
 
 ## Development
 
-Node.js ^20.19.0 or >=22.12.0.
+Node.js ^20.19.0 or >=22.12.0. The development compiler is pinned to TypeScript 5.9.3 with a committed npm lockfile; CI uses `npm ci` to install the integrity-checked dependency without running install scripts.
 
 ```sh
-npm install
+npm ci
 npm test
 npm run typecheck
 npm run build:types

@@ -38,7 +38,7 @@
     "build:pages": "node scripts/build-pages.mjs"
   },
   "devDependencies": {
-    "typescript": "~5.9.3"
+    "typescript": "5.9.3"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
