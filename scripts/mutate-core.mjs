@@ -102,7 +102,7 @@ const mutants=[
   ['waveform-loader.js','treat synthetic abort as actual native cancellation','const abort = () => {if(signal.aborted)callbacks.reject?.(signal.reason);};','const abort = () => callbacks.reject?.(signal.reason);'],
   ['waveform-loader.js','consume native operation abort listener on synthetic event',"else signal.addEventListener('abort', abort);","else signal.addEventListener('abort', abort,{once:true});"],
   ['waveform-loader.js','truncate a response on synthetic abort','if(signal?.aborted)void reader.cancel(signal.reason)','void reader.cancel(signal?.reason)'],
-  ['waveform-loader.js','consume stream abort listener on synthetic event',"signal?.addEventListener('abort',abort);","signal?.addEventListener('abort',abort,{once:true});"],
+  ['waveform-loader.js','consume stream abort listener on synthetic event',"const abort = () => { if(signal?.aborted)void reader.cancel(signal.reason).catch(() => {}); };\n  signal?.addEventListener('abort',abort);","const abort = () => { if(signal?.aborted)void reader.cancel(signal.reason).catch(() => {}); };\n  signal?.addEventListener('abort',abort,{once:true});"],
   ['waveform-loader.js','do not release the reader lock','reader.releaseLock();',''],
   ['waveform-loader.js','ignore decoded duration limit','audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples','audio.length*audio.numberOfChannels>maxSamples'],
   ['waveform-loader.js','ignore channel count in decoded sample limit','audio.length*audio.numberOfChannels>maxSamples','audio.length>maxSamples'],
