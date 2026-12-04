@@ -45,7 +45,7 @@ jobs:
     # Exercise Linux/GStreamer across the two supported LTS media stacks,
     # including the previous backend's reproducible metadata failures.
     # No platform's success can override another platform's failures.
-    name: browsers (${{ matrix.browser }}, ${{ matrix.os }})
+    name: browsers (${{ matrix.browser }}, ${{ matrix.os }}${{ matrix.mode == 'headed' && ', headed' || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -53,13 +53,23 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         browser: [chromium, firefox, webkit]
+        mode: [headless]
         include:
           - os: ubuntu-26.04
             browser: webkit
+            mode: headless
           - os: macos-15
             browser: webkit
+            mode: headless
+          # Playwright's Linux launcher selects WPE in headless mode and GTK
+          # in headed mode. Keep the WPE jobs and verify GTK independently.
+          - os: ubuntu-26.04
+            browser: webkit
+            mode: headed
     env:
       AUDIO_BROWSER: ${{ matrix.browser }}
+      AUDIO_BROWSER_MODE: ${{ matrix.mode }}
+      AUDIO_DISPLAY_WRAPPER: ${{ matrix.mode == 'headed' && 'xvfb-run -a' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -73,6 +83,11 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.65.3
       - run: python -m playwright install --with-deps "$AUDIO_BROWSER"
+      - name: Install virtual display for headed WebKit
+        if: matrix.mode == 'headed'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          command -v xvfb-run
       - name: Configure a virtual audio output for native media engines
         if: runner.os == 'Linux' && matrix.browser != 'chromium'
         run: |
@@ -98,46 +113,46 @@ jobs:
           gst-launch-1.0 -q audiotestsrc num-buffers=20 ! audioconvert ! audioresample ! pulsesink device=audio_ci
       - run: npm run build:pages
         id: build_pages
-      - run: python test/browser/demo_theme.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/demo_theme.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/smoke.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/smoke.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/view.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/view.py
         id: view_test
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - name: Diagnose native media reload after a WebKit integration failure
         if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' }}
-        run: python test/browser/diagnose_native_reload.py
+        run: $AUDIO_DISPLAY_WRAPPER python test/browser/diagnose_native_reload.py
       - name: Diagnose native format and preload differences on Linux WebKit
         if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' && runner.os == 'Linux' }}
-        run: python test/browser/diagnose_native_formats.py
-      - run: python test/browser/view_lifecycle.py
+        run: $AUDIO_DISPLAY_WRAPPER python test/browser/diagnose_native_formats.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/view_lifecycle.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/integration_contract.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/integration_contract.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/scrub.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/scrub.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/audio_signal.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/audio_signal.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
-      - run: python test/browser/choice.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/choice_style.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice_style.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
-      - run: python test/browser/choice_scroll.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice_scroll.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
-      - run: python test/browser/choice_scale.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice_scale.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
-      - run: python test/browser/choice_lifecycle.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice_lifecycle.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/choice_visibility.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice_visibility.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/waveform.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/waveform.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/loader.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/loader.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python test/browser/pages_network.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/pages_network.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
-      - run: python scripts/mutate-dom.py
+      - run: $AUDIO_DISPLAY_WRAPPER python scripts/mutate-dom.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
-      - run: python test/browser/resource_lifetime.py
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/resource_lifetime.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}

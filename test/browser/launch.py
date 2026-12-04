@@ -6,7 +6,10 @@ def launch_browser(playwright):
     engine = os.environ.get('AUDIO_BROWSER', 'chromium')
     if engine not in ('chromium', 'firefox', 'webkit'):
         raise ValueError(f'Unsupported AUDIO_BROWSER: {engine}')
-    options = {'headless': True}
+    mode = os.environ.get('AUDIO_BROWSER_MODE', 'headless')
+    if mode not in ('headless', 'headed'):
+        raise ValueError(f'Unsupported AUDIO_BROWSER_MODE: {mode}')
+    options = {'headless': mode == 'headless'}
     if engine == 'chromium':
         options['args'] = ['--autoplay-policy=user-gesture-required']
         if os.environ.get('CHROMIUM_PATH'):
