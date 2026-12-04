@@ -52,7 +52,7 @@ Unchanged text, attributes, input values and style properties are not reassigned
 
 ## DOM test quality gate
 
-Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility, integration contract, option styling, scroll and scaled-container scenarios on independent temporary source mutations. All 28 curated mutants must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
+Run `python scripts/mutate-dom.py` with Chromium and the browser test dependencies installed. The gate uses the view lifecycle, selector lifecycle, selector visibility, integration contract, option styling, scroll and scaled-container scenarios on independent temporary source mutations. Every curated mutant (the runner reports the current count) must fail an assertion, and all unmutated scenarios must pass without skips. This gate complements the full layout/browser scenarios; it does not replace them or claim exhaustive mutation or accessibility coverage.
 
 ## Destroyed views and stress fixtures
 

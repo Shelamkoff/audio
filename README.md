@@ -76,7 +76,7 @@ session.preview(20);
 await session.commit(); // or await session.cancel()
 ```
 
-Stale sessions are inactive and have no further effect. Seeking to the exact end does not restart the recording. See the [interaction and UX checklist](docs/ui-checklist.md).
+Stale sessions are inactive and have no further effect. Seeking to the exact end does not restart the recording. See the [interaction and UX checklist](https://github.com/Shelamkoff/audio/blob/master/docs/ui-checklist.md).
 
 ### Automatic waveform analysis (opt-in)
 
@@ -162,11 +162,14 @@ Run the following quality gates using Node.js 22.x (the version family used for 
 npm run test:coverage
 npm run test:mutation
 node --expose-gc scripts/check-core-lifetime.mjs
+node --expose-gc scripts/check-decode-lifetime.mjs
+node --expose-gc scripts/check-provider-lifetime.mjs
+node scripts/mutate-lifetime.mjs
 ```
 
 Coverage thresholds for the aggregate headless modules are 95% lines, 90% branches and 90% functions. The report lists each module separately; DOM view and selector code are covered by browser scenarios, not by this headless measurement.
 
-The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against 44 independent, curated contract mutations in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC lifetime check verifies that retained inactive handles and pending canceled providers do not retain destroyed controllers/media. It is a Node-specific reachability stress check.
+The dependency-free mutation runner verifies the original unit suite, then runs the full core unit suite against independent, curated contract mutations (the runner reports the current count) in temporary directories. It never modifies the working source tree. An assertion failure is required to count a mutant as detected; surviving, invalid or inconclusive mutations fail the gate. This is a targeted regression check, not an exhaustive library-wide mutation score. The separate explicit-GC checks exercise 320 controller/media pairs, 100 canceled decoder operations in pairs, and 100 canceled provider metadata records while retaining stale handles or unresolved native/provider promises. The lifetime mutation gate deliberately restores retention defects. These are Node-specific reachability stress checks, not universal memory bounds.
 
 Browser integration checks (optional Python Playwright dependency; use the CI-pinned version):
 
@@ -188,13 +191,13 @@ python test/browser/waveform.py
 python test/browser/loader.py
 ```
 
-Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The eleven offline tests generate WAV fixtures and use Blob URLs or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. CI exercises WebKit on both Ubuntu 24.04 (GStreamer) and macOS 15 (Apple media backend), without masking failures on either platform. WebKit automation is not a substitute for testing Safari on physical Apple devices.
+Set `CHROMIUM_PATH` to use a locally installed Chromium executable. The browser scenarios generate WAV fixtures and use Blob URLs, local HTTP fixtures or simulated Fetch responses. Set `AUDIO_BROWSER=firefox` or `AUDIO_BROWSER=webkit` and install the matching Playwright browser to exercise the other engines. The CI workflow also runs `npm run build:pages` followed by `python test/browser/pages_network.py` against local HTTP servers with range and CORS responses. CI exercises WebKit on both Ubuntu 24.04 (GStreamer) and macOS 15 (Apple media backend), without masking failures on either platform. WebKit automation is not a substitute for testing Safari on physical Apple devices. Linux WebKit/GStreamer has exhibited native zero-duration/no-seekable-range failures even with an independent HTMLAudioElement. That CI job remains required; no browser-specific fabricated duration or skipped integration assertion is used. Audible distortion is not measured by the existing media-call assertions, and manual screen-reader/device acceptance remains separate.
 
 The Chromium job also runs `python scripts/mutate-dom.py` with Playwright installed. It exercises curated independent mutations of playlist focus, scrub ownership, waveform rendering, artwork identity, custom selector lifecycle, scroll preservation and option styling contracts in temporary source copies. A passing baseline without skipped checks and an actual assertion failure for each mutant are required; timeouts and runner failures do not count as detected mutations. It is not a full DOM mutation score or visual certification. The Chromium-only `python test/browser/resource_lifetime.py` checks repeated mount/destroy reachability (CDP GC) and a 10,000-row playlist. This uses minimal fixture styles and complements, rather than replaces, the visual scenarios.
 
 Serve the repository with any static HTTP server and open `/demo/` to explore all three layouts, generated audio, theme controls, and local-file playlists. For example, run `python -m http.server 8000` and visit `http://localhost:8000/demo/`.
 
-See [architecture and contract](docs/architecture.md).
+See [architecture and contract](https://github.com/Shelamkoff/audio/blob/master/docs/architecture.md). See also the [changelog](https://github.com/Shelamkoff/audio/blob/master/CHANGELOG.md).
 
 MIT
 
