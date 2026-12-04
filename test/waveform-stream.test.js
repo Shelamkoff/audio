@@ -276,3 +276,38 @@ test('synthetic abort cannot truncate a partially collected response or consume 
     }
   });
 });
+
+test('fragmented streams yield to tasks before decoding, including empty chunks',async t=>{
+  for(const size of [0,1])for(const cancel of [true,false])await t.test('size='+size+',cancel='+cancel,async t=>{
+    const abort=new AbortController(),reason=Error('timer cancellation'),limit=2048;
+    let pulls=0,cancels=0,decoded=0,timerRan=false,timer;
+    const body=new ReadableStream({
+      pull(controller){
+        if(pulls++===0)timer=setTimeout(()=>{timerRan=true;if(cancel)abort.abort(reason);},0);
+        if(pulls<=limit)controller.enqueue(size===0?new Uint8Array(0):Uint8Array.of(pulls%251));
+        else{controller.enqueue(Uint8Array.of(42));controller.close();}
+      },
+      cancel(){cancels++;}
+    },{highWaterMark:0});
+    environment(t,async()=>new Response(body),bytes=>{
+      decoded++;
+      assert.equal(timerRan,true,'a task must run before native decode');
+      const expected=Uint8Array.from({length:size*limit+1},(_,i)=>i===size*limit?42:(i+1)%251);
+      assert.deepEqual(new Uint8Array(bytes),expected);
+    });
+    try{
+      const outcome=await loadAudioWaveform('https://example.test/fragmented.wav',{signal:abort.signal})
+        .then(value=>({value}),error=>({error}));
+      assert.equal(timerRan,true);
+      if(cancel){
+        assert.equal(outcome.error,reason);
+        assert.equal(decoded,0);assert.equal(cancels,1);
+        assert.ok(pulls<=512,'abort must run during the first bounded batch');
+      }else{
+        assert.deepEqual(outcome,{value:[.5]});
+        assert.equal(decoded,1);assert.equal(cancels,0);assert.equal(pulls,limit+1);
+      }
+      assert.equal(body.locked,false);
+    }finally{clearTimeout(timer);abort.abort(reason);}
+  });
+});

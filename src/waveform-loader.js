@@ -8,6 +8,8 @@ import { publishWaveform } from './player.js';
 // Acquire before reading encoded bytes. A canceled native Blob read or
 // decode continues to own its slot until actual native settlement.
 const activeLimit=2,waitingLimit=64;
+// Bound consecutive microtask-only reads, including empty chunks.
+const streamReadBatch=512;
 let activeAnalyses=0;
 /** @type {Set<()=>void>} */
 const waitingAnalyses=new Set();
@@ -145,7 +147,7 @@ async function readUrl(url, maxBytes, signal) {
   const abort = () => { if(signal?.aborted)void reader.cancel(signal.reason).catch(() => {}); };
   events?.addEventListener('abort',abort);
   let buffer = new Uint8Array(0);
-  let length = 0;
+  let length = 0,reads=0;
   try {
     for (;;) {
       signal?.throwIfAborted();
@@ -153,6 +155,14 @@ async function readUrl(url, maxBytes, signal) {
       signal?.throwIfAborted();
       if (done) break;
       if (value.byteLength > maxBytes - length) throw new RangeError('Audio file exceeds the encoded byte limit');
+      // A producer can satisfy reads immediately without yielding to tasks.
+      // Let UI/timer abort delivery run even for zero-byte fragments. The
+      // wrapper also observes cancellation if a background timer is delayed.
+      if(++reads===streamReadBatch){
+        reads=0;
+        await abortable(new Promise(resolve=>setTimeout(()=>resolve(undefined),0)),signal);
+        signal?.throwIfAborted();
+      }
       if (value.byteLength === 0) continue;
       const required=length+value.byteLength;
       // Bound capacity by the encoded byte limit and avoid retaining one
