@@ -311,3 +311,39 @@ test('fragmented streams yield to tasks before decoding, including empty chunks'
     }finally{clearTimeout(timer);abort.abort(reason);}
   });
 });
+
+test('canceling a delayed stream task yield removes its timer and releases the reader',async t=>{
+  const originalTimeout=globalThis.setTimeout,originalClear=globalThis.clearTimeout;
+  const abort=new AbortController(),reason=Error('cancel delayed task yield');
+  let pulls=0,cancels=0,timerId=0;
+  const timers=new Map();
+  const body=new ReadableStream({
+    pull(controller){pulls++;controller.enqueue(new Uint8Array(0));},
+    cancel(){cancels++;}
+  },{highWaterMark:0});
+  const response=new Response(body);
+  environment(t,async()=>response,()=>assert.fail('canceled yield must not decode'));
+  try{
+    // Model a throttled browser timer without depending on wall-clock time.
+    globalThis.setTimeout=callback=>{timers.set(++timerId,callback);return timerId;};
+    globalThis.clearTimeout=id=>{timers.delete(id);};
+    const observed=loadAudioWaveform('https://example.test/fragmented.wav',{signal:abort.signal})
+      .then(value=>({value}),error=>({error}));
+    for(let i=0;i<100&&!timers.size;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(timers.size,1);
+    assert.equal(pulls,512);
+    abort.signal.dispatchEvent(new Event('abort'));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(timers.size,1,'synthetic abort must not clear the active task');
+    abort.abort(reason);
+    const outcome=await observed;
+    assert.equal(outcome.error,reason);
+    assert.equal(cancels,1);
+    assert.equal(body.locked,false);
+    assert.equal(timers.size,0,'canceled analysis must not retain its task timer');
+  }finally{
+    abort.abort(reason);
+    timers.clear();
+    globalThis.setTimeout=originalTimeout;globalThis.clearTimeout=originalClear;
+  }
+});

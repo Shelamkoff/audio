@@ -117,6 +117,19 @@ function abortable(promise, signal, discard) {
   });
 }
 
+/**
+ * Yield to tasks even if a fragmented producer never waits for I/O.
+ * Background timers can be throttled; cancel the timer itself when the
+ * public abortable wrapper rejects instead of leaving callbacks queued.
+ * @param {AbortSignal|undefined} signal
+ */
+async function yieldReadTask(signal) {
+  let timer;
+  try {
+    await abortable(new Promise(resolve=>{timer=setTimeout(()=>resolve(undefined),0);}),signal);
+  } finally {clearTimeout(timer);}
+}
+
 /** @param {Response} response */
 function discardResponse(response) {
   if(response.body)void response.body.cancel().catch(()=>{});
@@ -160,7 +173,7 @@ async function readUrl(url, maxBytes, signal) {
       // wrapper also observes cancellation if a background timer is delayed.
       if(++reads===streamReadBatch){
         reads=0;
-        await abortable(new Promise(resolve=>setTimeout(()=>resolve(undefined),0)),signal);
+        await yieldReadTask(signal);
         signal?.throwIfAborted();
       }
       if (value.byteLength === 0) continue;
