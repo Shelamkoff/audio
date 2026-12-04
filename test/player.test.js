@@ -1136,7 +1136,8 @@ test('native mixer quantization accepts only bounded deviations and publishes ac
   Object.defineProperty(media,'volume',{configurable:true,get:()=>actual,set(value){actual=transform(value);}});
   // Construction accepts the same bounded representation error as a setter.
   transform=value=>value===.4?.39999160170555115:value;
-  const player=new AudioPlayer(media,()=> 'https://example.test/',{playlist:list('a'),volume:.4});
+  let player;
+  assert.doesNotThrow(()=>{player=new AudioPlayer(media,()=> 'https://example.test/',{playlist:list('a'),volume:.4});});
   try{
     assert.equal(player.state.volume,.39999160170555115);
     const observed=[];player.subscribe(state=>observed.push(state.volume));
