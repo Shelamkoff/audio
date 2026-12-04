@@ -318,7 +318,12 @@ test('canceling a delayed stream task yield removes its timer and releases the r
   let pulls=0,cancels=0,timerId=0;
   const timers=new Map();
   const body=new ReadableStream({
-    pull(controller){pulls++;controller.enqueue(new Uint8Array(0));},
+    // Finite even under mutants that eliminate every task yield: those
+    // must fail an assertion rather than starving the mutation runner.
+    pull(controller){
+      if(++pulls<=2048)controller.enqueue(new Uint8Array(0));
+      else{controller.enqueue(Uint8Array.of(42));controller.close();}
+    },
     cancel(){cancels++;}
   },{highWaterMark:0});
   const response=new Response(body);
