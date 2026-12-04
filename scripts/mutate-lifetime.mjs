@@ -38,6 +38,7 @@ try{
   }
   copyFileSync(join(root,'scripts/check-core-lifetime.mjs'),join(workspace,'scripts/check-core-lifetime.mjs'));
   copyFileSync(join(root,'scripts/check-decode-lifetime.mjs'),join(workspace,'scripts/check-decode-lifetime.mjs'));
+  copyFileSync(join(root,'scripts/check-provider-lifetime.mjs'),join(workspace,'scripts/check-provider-lifetime.mjs'));
   const player=join(workspace,'src/player.js');
   const original=readFileSync(player,'utf8');
   const env={...process.env};delete env.NODE_V8_COVERAGE;delete env.NODE_OPTIONS;
@@ -84,7 +85,21 @@ try{
     decodeOutput.includes('Retained aborted decoder signals: 100/100; host payloads: 100/100')){
     killed++;console.log('KILLED: retain aborted waveform signal in native decoder reaction (100 signals and host payloads)');
   }else console.error('UNCONFIRMED: decoder retention\n'+(decodeMutant.error??decodeOutput.slice(0,2400)));
-  const total=mutations.length+1;
+  const providerBaseline=run('check-provider-lifetime.mjs');
+  if(providerBaseline.error||providerBaseline.status!==0)throw Error('Unmutated provider GC check must pass:\n'+(providerBaseline.error??providerBaseline.stdout+providerBaseline.stderr));
+  console.log(providerBaseline.stdout.trim());
+  const providerFrom='scheduleJob(current.reaction);';
+  const providerTo='current.reaction.retainedTrack=track;scheduleJob(current.reaction);';
+  if(originalLoader.split(providerFrom).length!==2)throw Error('Nonunique provider retention mutation');
+  writeFileSync(loader,originalLoader.replace(providerFrom,providerTo));
+  let providerMutant;
+  try{providerMutant=run('check-provider-lifetime.mjs');}finally{writeFileSync(loader,originalLoader);}
+  const providerOutput=providerMutant.stdout+'\n'+providerMutant.stderr;
+  if(!providerMutant.error&&providerMutant.status===1&&providerOutput.includes('ERR_ASSERTION')&&
+    providerOutput.includes('Retained canceled provider tracks: 100/100; controllers: 0/100')){
+    killed++;console.log('KILLED: retain canceled provider track metadata (100 tracks)');
+  }else console.error('UNCONFIRMED: provider metadata retention\n'+(providerMutant.error??providerOutput.slice(0,2400)));
+  const total=mutations.length+2;
   console.log('Curated lifetime mutants: '+killed+'/'+total+' killed.');
   if(killed!==total)process.exitCode=1;
 }finally{rmSync(workspace,{recursive:true,force:true});}

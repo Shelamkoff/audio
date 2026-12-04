@@ -157,7 +157,8 @@ export async function loadAudioWaveform(source, options = {}) {
 /** @typedef {import('./playlist.js').Track} Track */
 /** @typedef {{load:(track:Track,signal:AbortSignal,source:string)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
 /** @typedef {{start:()=>readonly number[]|null|Promise<readonly number[]|null>,publish:(waveform:readonly number[]|null)=>void,report:(error:unknown)=>void}} JobCallbacks */
-/** @typedef {{track:Track,source:string,controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} Job */
+/** @typedef {{controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} ProviderReaction */
+/** @typedef {{id:string,source:string,reaction:ProviderReaction}} Job */
 /** @typedef {{dispose:(()=>void)|null}} BindingLifetime */
 
 /** @param {BindingLifetime} lifetime @returns {()=>void} */
@@ -165,10 +166,10 @@ function bindingHandle(lifetime) {
   return ()=>{const dispose=lifetime.dispose;lifetime.dispose=null;dispose?.();};
 }
 /**
- * Promise reactions retain only a small job cell, not the binding scope.
- * Cancellation detaches its application callbacks even if the provider
- * ignores the signal and never settles its promise.
- * @param {Job} job
+ * Promise reactions retain only the detachable reaction cell, not the
+ * selected track, source identity or binding scope. Cancellation detaches
+ * its callbacks even if the provider ignores abort and never settles.
+ * @param {ProviderReaction} job
  */
 function scheduleJob(job) {
   void Promise.resolve().then(()=>job.callbacks?job.callbacks.start():null).then(waveform=>{
@@ -193,7 +194,7 @@ export function bindAudioWaveforms(player, options) {
   let disposed=false;
   /** @type {BindingLifetime} */ const lifetime={dispose:null};
   const cancel=()=>{
-    const old=job;job=null;
+    const old=job?.reaction;job=null;
     if(old){
       const controller=old.controller;old.controller=null;old.callbacks=null;
       if(!old.settled)controller?.abort();
@@ -202,14 +203,14 @@ export function bindAudioWaveforms(player, options) {
   /** @param {Job} candidate */
   function isCurrent(candidate) {
     const {currentTrack:track,currentSource:source,status}=player.state;
-    return !disposed && job===candidate && candidate.controller!==null && !candidate.controller.signal.aborted && status!=='destroyed' && track!==null && track.id===candidate.track.id && source===candidate.source && track.waveform===undefined;
+    return !disposed && job===candidate && candidate.reaction.controller!==null && !candidate.reaction.controller.signal.aborted && status!=='destroyed' && track!==null && track.id===candidate.id && source===candidate.source && track.waveform===undefined;
   }
   function observe() {
     if (disposed) return;
     const {status,currentTrack:track,currentSource:source}=player.state;
     if (status==='destroyed') { dispose(); return; }
     if (!track || source===null || track.waveform!==undefined) { cancel(); return; }
-    if (job?.track.id===track.id && job.source===source) return;
+    if (job?.id===track.id && job.source===source) return;
     cancel();
     // Abort listeners run synchronously and may select another resource,
     // supply peaks or destroy the player. Re-read the authoritative state
@@ -218,8 +219,8 @@ export function bindAudioWaveforms(player, options) {
     if(disposed||latest.status==='destroyed')return;
     if(latest.currentTrack?.id!==track.id||latest.currentSource!==source||latest.currentTrack.waveform!==undefined)return;
     const controller=new AbortController();
-    /** @type {Job} */ const current={track,source,controller,settled:false,callbacks:null};job=current;
-    current.callbacks={
+    /** @type {Job} */ const current={id:track.id,source,reaction:{controller,settled:false,callbacks:null}};job=current;
+    current.reaction.callbacks={
       start(){return isCurrent(current)?load(track,controller.signal,source):null;},
       publish(waveform){
         if (!isCurrent(current) || waveform===null) return;
@@ -231,7 +232,7 @@ export function bindAudioWaveforms(player, options) {
       },
       report(error){if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }}
     };
-    scheduleJob(current);
+    scheduleJob(current.reaction);
   }
   const unsubscribe=player.subscribe(observe);
   function dispose() { if (disposed) return;disposed=true;lifetime.dispose=null;unsubscribe();cancel(); }

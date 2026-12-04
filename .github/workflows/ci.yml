@@ -35,6 +35,8 @@ jobs:
         if: matrix.node == '22.x'
       - run: node --expose-gc scripts/check-decode-lifetime.mjs
         if: matrix.node == '22.x'
+      - run: node --expose-gc scripts/check-provider-lifetime.mjs
+        if: matrix.node == '22.x'
       - run: node scripts/mutate-lifetime.mjs
         if: matrix.node == '22.x'
       - run: npm run typecheck
