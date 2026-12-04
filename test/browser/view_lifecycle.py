@@ -193,11 +193,10 @@ with sync_playwright() as playwright:
       const shuffle=root.querySelector('button[aria-label="Shuffle"]');
       const repeat=root.querySelector('button[aria-label^="Repeat:"]');
       const mute=root.querySelector('.audio-player__volume-group button');
-      player.setShuffle(true);player.setRepeat('all');player.setMuted(true);player.setVolume(.4);
+      player.setShuffle(true);player.setRepeat('all');player.setMuted(true);
       const updated=shuffle.getAttribute('aria-pressed')==='true'&&
         repeat.getAttribute('data-active')==='true'&&repeat.getAttribute('aria-label')==='Repeat: All'&&
-        mute.getAttribute('aria-pressed')==='true'&&mute.title==='Unmute'&&
-        Number(root.querySelector('.audio-player__volume').value)===.4;
+        mute.getAttribute('aria-pressed')==='true'&&mute.title==='Unmute';
       player.setShuffle(false);player.setRepeat('off');player.setMuted(false);
       return updated&&shuffle.getAttribute('aria-pressed')==='false'&&
         repeat.getAttribute('data-active')==='false'&&mute.getAttribute('aria-pressed')==='false';

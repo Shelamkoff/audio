@@ -40,7 +40,14 @@ with sync_playwright() as playwright:
       window.invalidSrc=URL.createObjectURL(new Blob(['not audio'],{type:'audio/wav'}));
       window.setup=()=>{
         window.view?.destroy();window.player?.destroy();
-        window.player=createAudioPlayer({preload:'none',playlist:new Playlist([{id:'good',src:validSrc,title:'Valid'},{id:'bad',src:invalidSrc,title:'Invalid'}])});
+        const create=document.createElement;
+        document.createElement=function(tag,...args){
+          const node=create.call(this,tag,...args);
+          if(tag==='audio')window.ownedMedia=node;
+          return node;
+        };
+        try{window.player=createAudioPlayer({preload:'none',playlist:new Playlist([{id:'good',src:validSrc,title:'Valid'},{id:'bad',src:invalidSrc,title:'Invalid'}])});}
+        finally{document.createElement=create;}
         window.view=mountAudioPlayer(host,player);
       };
     }''', {'files':files, 'wav':base64.b64encode(fixture.getvalue()).decode()})
@@ -61,20 +68,78 @@ with sync_playwright() as playwright:
     page.get_by_role('button', name='Play', exact=True).click()
     page.wait_for_function("player.state.status==='playing'&&!player.state.playPending")
     assert page.locator('.audio-player__status').is_hidden()
-    # A real, current control failure must still be displayed and the control
-    # must keep the authoritative value. A newer successful command clears it.
-    page.evaluate('''()=>{
-      const descriptor=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'volume');
-      try {
-        Object.defineProperty(HTMLMediaElement.prototype,'volume',{...descriptor,set(){throw Error('unsupported volume');}});
-        const slider=host.querySelector('.audio-player__volume');slider.value='.5';slider.dispatchEvent(new Event('input',{bubbles:true}));
-      } finally {Object.defineProperty(HTMLMediaElement.prototype,'volume',descriptor);}
+    # Probe the real native implementation without assuming every engine
+    # supports arbitrary double-precision volume values. Success must match
+    # the exact request; failure must expose the actual effective setting.
+    native_volume=page.evaluate('''()=>{
+      const slider=host.querySelector('.audio-player__volume'),observations=[];
+      for(const requested of [0,.125,.4,.5,.1234,.99999,1]){
+        let error=null;
+        try{player.setVolume(requested);}catch(value){error=value.name;}
+        observations.push({requested,error,native:ownedMedia.volume,state:player.state.volume,slider:slider.valueAsNumber,
+          float32:Math.fround(requested)});
+      }
+      return observations;
     }''')
-    assert page.locator('.audio-player__status').inner_text()=='Unable to complete audio action'
-    assert page.evaluate("player.state.volume===1&&Number(host.querySelector('.audio-player__volume').value)===1")
-    page.get_by_role('button',name='Mute',exact=True).click()
-    assert page.locator('.audio-player__status').is_hidden()
-    page.evaluate('view.destroy();player.destroy()')
+    print('Native volume observations:',native_volume)
+    for observation in native_volume:
+        assert observation['error'] in (None,'NotSupportedError'), observation
+        assert observation['native']==observation['state']==observation['slider'], observation
+        if observation['error'] is None:
+            assert observation['state']==observation['requested'], observation
+
+    # Inject a deterministic precision-preserving native setter on the owned
+    # real element. This separates the rendering contract from platform mixer
+    # rounding, system volume changes and unsupported native setters.
+    page.evaluate('''()=>{
+      let actual=.1234,fail=false,writes=0;
+      Object.defineProperty(ownedMedia,'volume',{configurable:true,get:()=>actual,set(value){
+        writes++;if(fail)throw Error('unsupported volume');actual=value;
+      }});
+      window.volumeFixture={get actual(){return actual;},get writes(){return writes;},reject(){fail=true;}};
+      player.setVolume(.1234);
+      window.secondHolder=document.createElement('div');host.append(secondHolder);
+      window.secondView=mount(secondHolder,player,{layout:'standard'});
+    }''')
+    assert page.evaluate("""player.state.volume===.1234 &&
+      [...host.querySelectorAll('.audio-player__volume')].every(slider=>slider.valueAsNumber===.1234)""")
+    # Verify native range semantics for non-grid-aligned values.
+    slider=page.get_by_role('slider',name='Volume',exact=True).first
+    slider.focus()
+    slider.press('ArrowRight')
+    assert page.evaluate("player.state.volume>.1234&&player.state.volume<=1")
+    slider.press('Home')
+    assert page.evaluate('player.state.volume===0')
+    slider.press('End')
+    assert page.evaluate('player.state.volume===1')
+    page.evaluate('player.setVolume(.1234)')
+    # Time-only/settings publications must not keep writing a rounded range.
+    writes=page.evaluate('''()=>{
+      const sliders=[...host.querySelectorAll('.audio-player__volume')];
+      const descriptor=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+      let writes=0;
+      try{
+        for(const node of sliders)Object.defineProperty(node,'value',{configurable:true,get(){return descriptor.get.call(this);},
+          set(value){writes++;descriptor.set.call(this,value);}});
+        for(let i=0;i<100;i++)player.setMuted(i%2===0);
+        return writes;
+      }finally{for(const node of sliders)delete node.value;}
+    }''')
+    assert writes==0, f'unnecessary volume assignments: {writes}'
+    # A current rejected command must restore both the exact effective volume
+    # and its native slider while exposing the error on the initiating view.
+    page.evaluate('''()=>{
+      volumeFixture.reject();window.beforeVolumeWrites=volumeFixture.writes;
+      const slider=host.querySelector('.audio-player__volume');slider.value='.5';slider.dispatchEvent(new Event('input',{bubbles:true}));
+    }''')
+    assert page.locator('.audio-player__status').first.inner_text()=='Unable to complete audio action'
+    assert page.evaluate("""volumeFixture.writes===beforeVolumeWrites+1 &&
+      volumeFixture.actual===.1234 && player.state.volume===.1234 &&
+      [...host.querySelectorAll('.audio-player__volume')].every(slider=>slider.valueAsNumber===.1234)""")
+    page.get_by_role('button',name='Mute',exact=True).first.click()
+    assert page.locator('.audio-player__status').first.is_hidden()
+    page.evaluate('secondView.destroy();secondHolder.remove();delete ownedMedia.volume;view.destroy();player.destroy()')
+    print('PASS: exact fractional volume, native keyboard input, no redundant slider writes and rejected command rollback')
 
     # Mount failure must release all window listeners and preserve host content.
     # A host may destroy a player synchronously while its view options are read.
@@ -110,7 +175,7 @@ with sync_playwright() as playwright:
       let message='';
       try{mount(host,p);}catch(error){message=error.message;}
       finally{window.addEventListener=add;host.append=append;}
-      p.setVolume(.5);p.destroy();
+      p.setMuted(true);p.destroy();
       return {message,live:signals.filter(s=>!s.aborted).length};
     }''')
     assert failed == {'message':'host append failed','live':0}, failed

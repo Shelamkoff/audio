@@ -138,7 +138,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const shuffle=button(text.shuffle); shuffle.setAttribute('aria-pressed','false');
   const repeat=button(text.repeat+': '+text.repeatOff);
   const mute=iconButton(text.mute,'volume'); mute.setAttribute('aria-pressed','false');
-  const volume=slider(text.volume,'audio-player__volume'); volume.min='0'; volume.max='1'; volume.step='0.01'; volume.value='1';
+  const volume=slider(text.volume,'audio-player__volume'); volume.min='0'; volume.max='1'; volume.step='any'; volume.value='1';
   const rate=createChoice(doc,text.rate,value=>run(()=>player.setPlaybackRate(Number(value))));
   const rates=[.5,.75,1,1.25,1.5,1.75,2];
   const rateOptions=rates.map(value=>({value:String(value),label:value+'×'}));
