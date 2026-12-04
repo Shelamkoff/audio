@@ -280,3 +280,36 @@ test('queued fetch, Blob read and decode failures preserve the authoritative abo
     }
   }
 });
+
+test('synthetic abort events neither settle native operations nor remove the real abort listener',async()=>{
+  for(const stage of ['fetch','blob','decode']){
+    const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
+    const previousRead=Blob.prototype.arrayBuffer;
+    const operation=defer(),started=defer(),abort=new AbortController();
+    const reason=new Error('real cancellation of '+stage);
+    const native=()=>{started.resolve();return operation.promise;};
+    let outcome,observed;
+    try{
+      globalThis.fetch=stage==='fetch'?native:previousFetch;
+      Blob.prototype.arrayBuffer=stage==='blob'?native:previousRead;
+      globalThis.OfflineAudioContext=class{decodeAudioData(){assert.equal(stage,'decode');return native();}};
+      const request=loadAudioWaveform(stage==='fetch'?'https://example.test/a.wav':new Blob(['encoded']),{signal:abort.signal});
+      observed=request.then(value=>{outcome={value};},error=>{outcome={error};});
+      await started.promise;
+      abort.signal.dispatchEvent(new Event('abort'));
+      await tick();
+      assert.equal(abort.signal.aborted,false);
+      assert.equal(outcome,undefined,stage+' synthetic event must not settle');
+      abort.abort(reason);
+      await tick();
+      assert.equal(outcome?.error,reason,stage+' real cancellation must still settle');
+    }finally{
+      abort.abort(reason);operation.reject(Error('late native failure'));
+      await observed;await tick();
+      globalThis.fetch=previousFetch;
+      Blob.prototype.arrayBuffer=previousRead;
+      if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;
+      else globalThis.OfflineAudioContext=previousDecoder;
+    }
+  }
+});

@@ -39,11 +39,13 @@ function abortable(promise, signal, discard) {
       callbacks.resolve=null;callbacks.reject=null;
       signal.removeEventListener('abort', abort);
     };
-    const abort = () => callbacks.reject?.(signal.reason);
+    // dispatchEvent('abort') does not change the signal's aborted flag.
+    // Keep the listener installed until a real abort or native settlement.
+    const abort = () => {if(signal.aborted)callbacks.reject?.(signal.reason);};
     callbacks.resolve=value=>{cleanup();resolve(value);};
     callbacks.reject=error=>{cleanup();reject(error);};
     observeAbortable(promise,callbacks,discard);
-    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
+    if (signal.aborted) abort(); else signal.addEventListener('abort', abort);
   });
 }
 
@@ -73,8 +75,8 @@ async function readUrl(url, maxBytes, signal) {
   const reader = body.getReader();
   // Cancel the reader directly as well as passing the signal to fetch. A
   // pending read then settles even if the response producer is stalled.
-  const abort = () => { void reader.cancel(signal?.reason).catch(() => {}); };
-  signal?.addEventListener('abort',abort,{once:true});
+  const abort = () => { if(signal?.aborted)void reader.cancel(signal.reason).catch(() => {}); };
+  signal?.addEventListener('abort',abort);
   let buffer = new Uint8Array(0);
   let length = 0;
   try {

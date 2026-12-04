@@ -224,3 +224,51 @@ test('canceling an in-flight read does not await a stalled stream cancel algorit
   assert.equal(canceled,1);
   assert.equal(body.locked,false);
 });
+
+test('synthetic abort cannot truncate a partially collected response or consume the real abort listener',async t=>{
+  for(const cancel of [false,true])await t.test(cancel?'real abort after synthetic event':'complete after synthetic event',async t=>{
+    let controller,started,canceled=0,pulls=0,decoded=0;
+    const reading=new Promise(resolve=>{started=resolve;});
+    const body=new ReadableStream({
+      start(c){controller=c;},
+      pull(c){
+        if(pulls++===0)c.enqueue(Uint8Array.of(1,2,3));
+        else{started();return new Promise(()=>{});}
+      },
+      cancel(){canceled++;}
+    },{highWaterMark:0});
+    environment(t,async()=>new Response(body),bytes=>{
+      decoded++;assert.deepEqual([...new Uint8Array(bytes)],[1,2,3,4,5]);
+    });
+    const abort=new AbortController(),reason=new Error('actual stream cancellation');
+    let outcome;
+    const observed=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal})
+      .then(value=>{outcome={value};},error=>{outcome={error};});
+    try{
+      await reading;
+      abort.signal.dispatchEvent(new Event('abort'));
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(abort.signal.aborted,false);
+      assert.equal(outcome,undefined);
+      assert.equal(canceled,0);
+      assert.equal(body.locked,true);
+      if(cancel){
+        abort.abort(reason);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(outcome?.error,reason);
+        assert.equal(canceled,1);
+        assert.equal(decoded,0);
+      }else{
+        controller.enqueue(Uint8Array.of(4,5));controller.close();
+        await observed;
+        assert.deepEqual(outcome,{value:[.5]});
+        assert.equal(decoded,1);assert.equal(canceled,0);
+      }
+      assert.equal(body.locked,false);
+    }finally{
+      abort.abort(reason);
+      try{controller.close();}catch{}
+      await observed;
+    }
+  });
+});
