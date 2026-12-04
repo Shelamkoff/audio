@@ -167,6 +167,29 @@ with sync_playwright() as playwright:
     assert records['static']==0 and records['total']<=200, records
     assert abs(records['position']-5.9)<.001 and abs(records['percent']-5.9/30*100)<.001, records
     assert page.evaluate('player.state.scrubTime===null')
+    # A seek range may also serialize a double to fewer significant digits.
+    # Preserve the native readback and resynchronize after an external input.
+    rounded_seek=page.evaluate('''()=>{
+      const descriptor=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+      const session=player.beginScrub();
+      let writes=0;
+      const target=5.123456789012345;
+      try{
+        Object.defineProperty(seek,'value',{configurable:true,get(){return descriptor.get.call(this);},
+          set(value){writes++;descriptor.set.call(this,Number(value).toPrecision(15));}});
+        session.preview(target);
+        const represented=seek.valueAsNumber,initialWrites=writes;
+        for(let i=0;i<100;i++)player.setMuted(i%2===0);
+        const redundant=writes-initialWrites;
+        seek.value='7';player.setMuted(true);
+        return {initialWrites,redundant,represented,restored:seek.valueAsNumber,preview:player.state.scrubTime};
+      }finally{delete seek.value;session.cancel();player.setMuted(false);}
+    }''')
+    assert rounded_seek['initialWrites']==1 and rounded_seek['redundant']==0, rounded_seek
+    assert rounded_seek['preview']==5.123456789012345, rounded_seek
+    assert abs(rounded_seek['represented']-rounded_seek['preview'])<=1e-13, rounded_seek
+    assert rounded_seek['restored']==rounded_seek['represented'], rounded_seek
+    print('PASS: seek range serialization preserves preview without redundant writes')
     # Read counts, not merely mutation counts: immutable snapshots with
     # only a preview position change must not revisit static controls.
     static_reads=page.evaluate('''()=>{

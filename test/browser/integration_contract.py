@@ -98,11 +98,11 @@ with sync_playwright() as playwright:
     # real element. This separates the rendering contract from platform mixer
     # rounding, system volume changes and unsupported native setters.
     page.evaluate('''()=>{
-      let actual=.1234,fail=false,writes=0;
+      let actual=.1234,fail=false,writes=0,quantized=null;
       Object.defineProperty(ownedMedia,'volume',{configurable:true,get:()=>actual,set(value){
-        writes++;if(fail)throw Error('unsupported volume');actual=value;
+        writes++;if(fail)throw Error('unsupported volume');actual=quantized??value;
       }});
-      window.volumeFixture={get actual(){return actual;},get writes(){return writes;},reject(){fail=true;}};
+      window.volumeFixture={get actual(){return actual;},get writes(){return writes;},reject(){fail=true;},quantize(value){quantized=value;}};
       player.setVolume(.1234);
       window.secondHolder=document.createElement('div');host.append(secondHolder);
       window.secondView=mount(secondHolder,player,{layout:'standard'});
@@ -132,6 +132,44 @@ with sync_playwright() as playwright:
       }finally{for(const node of sliders)delete node.value;}
     }''')
     assert writes==0, f'unnecessary volume assignments: {writes}'
+
+    # Force the decimal serialization observed in WebKit on both native
+    # inputs, independently of platform. The controller's number must stay
+    # exact, while repeated publications must not retry a representable value.
+    rounded=page.evaluate('''()=>{
+      const sliders=[...host.querySelectorAll('.audio-player__volume')];
+      const descriptor=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+      const target=.39999160170555115;
+      let writes=0;
+      try{
+        for(const node of sliders)Object.defineProperty(node,'value',{configurable:true,get(){return descriptor.get.call(this);},
+          set(value){writes++;descriptor.set.call(this,Number(value).toPrecision(15));}});
+        player.setVolume(target);
+        const initialWrites=writes;
+        const represented=sliders.map(slider=>slider.valueAsNumber);
+        const controller=player.state.volume;
+        for(let i=0;i<100;i++)player.setMuted(i%2===0);
+        const redundant=writes-initialWrites;
+        // A successful user action can be quantized back to the current
+        // volume without creating any state notification.
+        volumeFixture.quantize(target);
+        const before=player.state;
+        sliders[0].value='.4';sliders[0].dispatchEvent(new Event('input',{bubbles:true}));
+        const noOp={sameSnapshot:player.state===before,volume:player.state.volume,
+          inputs:sliders.map(slider=>slider.valueAsNumber),error:host.querySelector('.audio-player__status').textContent};
+        return {initialWrites,represented,controller,redundant,noOp};
+      }finally{
+        volumeFixture.quantize(null);
+        for(const node of sliders)delete node.value;
+        player.setVolume(.1234);
+      }
+    }''')
+    assert rounded['initialWrites']==2 and rounded['redundant']==0, rounded
+    assert rounded['controller']==0.39999160170555115, rounded
+    assert all(abs(value-rounded['controller'])<=1e-14 for value in rounded['represented']), rounded
+    assert rounded['noOp']=={'sameSnapshot':True,'volume':rounded['controller'],'inputs':rounded['represented'],'error':''}, rounded
+    print('PASS: native range serialization is stable; successful quantized no-op restores the initiating input')
+
     # A current rejected command must restore both the exact effective volume
     # and its native slider while exposing the error on the initiating view.
     page.evaluate('''()=>{

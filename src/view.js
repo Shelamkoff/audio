@@ -65,6 +65,25 @@ function stableRowIndices(list,ordered) {
   return stable;
 }
 
+/**
+ * A native range can serialize its value to fewer significant digits than
+ * the controller's double. Remember the actual readback for the last
+ * assignment, but never confuse a user edit with that representation.
+ * @param {HTMLInputElement} input
+ */
+function createRangeSync(input) {
+  let requested=NaN,effective=NaN,lastMinimum=NaN,lastMaximum=NaN;
+  /** @param {number} target @param {number} minimum @param {number} maximum */
+  return (target,minimum,maximum)=>{
+    const current=input.valueAsNumber;
+    if(current===target)return current;
+    if(target===requested&&current===effective&&minimum===lastMinimum&&maximum===lastMaximum)return current;
+    input.value=String(target);
+    requested=target;effective=input.valueAsNumber;lastMinimum=minimum;lastMaximum=maximum;
+    return effective;
+  };
+}
+
 /** @typedef {{onError:((error:unknown)=>void)|null}} ActionReport */
 /** @param {unknown} result @param {ActionReport} report */
 function observeAction(result,report) {
@@ -139,6 +158,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   const repeat=button(text.repeat+': '+text.repeatOff);
   const mute=iconButton(text.mute,'volume'); mute.setAttribute('aria-pressed','false');
   const volume=slider(text.volume,'audio-player__volume'); volume.min='0'; volume.max='1'; volume.step='any'; volume.value='1';
+  const syncSeek=createRangeSync(seek),syncVolume=createRangeSync(volume);
   const rate=createChoice(doc,text.rate,value=>run(()=>player.setPlaybackRate(Number(value))));
   const rates=[.5,.75,1,1.25,1.5,1.75,2];
   const rateOptions=rates.map(value=>({value:String(value),label:value+'×'}));
@@ -384,8 +404,8 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const maximum=canSeek&&range?(useWave&&state.duration!==null?state.duration:range.end):1;
     const seekValue=canSeek?Math.max(minimum,Math.min(position,maximum)):0;
     setAttribute(seek,'min',String(minimum));setAttribute(seek,'max',String(maximum));
-    if(seek.valueAsNumber!==seekValue)seek.value=String(seekValue);
-    fillRange(seekArea,(seek.valueAsNumber-minimum)/(maximum-minimum));
+    const actualSeek=syncSeek(seekValue,minimum,maximum);
+    fillRange(seekArea,(actualSeek-minimum)/(maximum-minimum));
     const currentText=formatTime(position),durationText=state.isLive?text.live:formatTime(state.duration);
     setText(elapsed,currentText);setText(duration,durationText);
     setAttribute(seek,'aria-valuetext',currentText+' / '+durationText);
@@ -417,7 +437,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     }
     // A native volume input may have changed without a controller snapshot
     // change (e.g. a rejected setter); always reconcile its actual value.
-    if(volume.valueAsNumber!==state.volume)volume.value=String(state.volume);fillRange(volume,state.volume);
+    syncVolume(state.volume,0,1);fillRange(volume,state.volume);
     if(previousState?.playbackRate!==state.playbackRate || lifecycleChanged) {
       const value=String(state.playbackRate);
       rate.update(rates.includes(state.playbackRate)?rateOptions:[...rateOptions,{value,label:value+'×'}].sort((a,b)=>Number(a.value)-Number(b.value)),value,destroyed);
@@ -503,7 +523,13 @@ export function mountAudioPlayer(holder, player, options = {}) {
     if(gesture?.pointerId!==null || !gesture.keys.delete(event.key))return;
     event.preventDefault();if(gesture.keys.size===0)finishGesture(true);
   },eventOptions);
-  volume.addEventListener('input',()=>run(()=>player.setVolume(volume.valueAsNumber)),eventOptions);
+  volume.addEventListener('input',()=>run(()=>{
+    player.setVolume(volume.valueAsNumber);
+    // Quantization can successfully map an edit back to the same effective
+    // volume. No new snapshot is then emitted, so repair the initiating
+    // input even on a successful no-op. Rejected actions use onError().
+    if(!disposed){const actual=player.state.volume;syncVolume(actual,0,1);fillRange(volume,actual);}
+  }),eventOptions);
   mute.addEventListener('click',()=>run(()=>player.setMuted(!player.state.muted)),eventOptions);
   shuffle.addEventListener('click',()=>run(()=>player.setShuffle(!player.state.shuffle)),eventOptions);
   repeat.addEventListener('click',()=>run(()=>player.setRepeat(player.state.repeat==='off'?'all':player.state.repeat==='all'?'one':'off')),eventOptions);
