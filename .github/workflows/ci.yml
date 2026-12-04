@@ -123,6 +123,19 @@ jobs:
       - name: Diagnose native media reload after a WebKit integration failure
         if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' }}
         run: $AUDIO_DISPLAY_WRAPPER python test/browser/diagnose_native_reload.py
+      - name: Compare legacy playbin against the default WebKit HTTP pipeline
+        if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' && matrix.os == 'ubuntu-26.04' && matrix.mode == 'headless' }}
+        env:
+          WEBKIT_GST_USE_PLAYBIN2: '1'
+          AUDIO_NATIVE_HTTP_ONLY: '1'
+          DEBUG: pw:browser
+          GST_DEBUG: 'webkitmediaplayer:5,playbin:3,playbin3:3'
+          GST_DEBUG_NO_COLOR: '1'
+        run: |
+          # Diagnostic only. The original, unmodified native checks remain
+          # required. Use browser/GStreamer logs to verify the override was
+          # honored by the bundled WebKit revision before interpreting it.
+          python test/browser/diagnose_native_reload.py
       - name: Diagnose native format and preload differences on Linux WebKit
         if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' && runner.os == 'Linux' }}
         run: $AUDIO_DISPLAY_WRAPPER python test/browser/diagnose_native_formats.py

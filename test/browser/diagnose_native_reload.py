@@ -7,6 +7,7 @@ cannot override a failed library integration check.
 import base64
 import io
 import json
+import os
 import wave
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
@@ -25,7 +26,12 @@ wav = base64.b64encode(fixture.getvalue()).decode()
 with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
     browser = launch_browser(playwright)
     modes = ('same-url-reassign', 'same-url-load', 'different-url', 'same-url-seek')
-    for transport, mode in [('http', mode) for mode in modes] + [('blob', mode) for mode in modes]:
+    # The legacy playbin switch affects regular HTTP playback, not Blob URLs.
+    transports = ('http',) if os.environ.get('AUDIO_NATIVE_HTTP_ONLY') == '1' else ('http', 'blob')
+    print(json.dumps({'browser': browser.version, 'browser_mode': os.environ.get('AUDIO_BROWSER_MODE', 'headless'),
+                      'playbin2_override': os.environ.get('WEBKIT_GST_USE_PLAYBIN2', 'unset'),
+                      'transports': transports}), flush=True)
+    for transport, mode in ((transport, mode) for transport in transports for mode in modes):
         page = browser.new_page()
         page.goto(base + '/', timeout=10000)
         page.set_content('<button id="start">Play</button><button id="next">Next</button>')
