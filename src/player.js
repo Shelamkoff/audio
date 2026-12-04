@@ -199,6 +199,7 @@ export class AudioPlayer {
 
   /** @param {HTMLAudioElement} media @param {()=>string} base @param {AudioPlayerOptions} [options] */
   constructor(media, base, options = {}) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Expected audio player options');
     const {playlist = new Playlist(), preload = 'metadata', volume = 1, muted = false, playbackRate = 1, repeat = 'off', shuffle = false, onListenerError} = options;
     if (!['none','metadata','auto'].includes(preload)) throw new TypeError('Invalid preload');
     numberIn(volume, 0, 1, 'volume'); boolean(muted, 'muted'); numberIn(playbackRate, .5, 2, 'playback rate'); repeatMode(repeat); boolean(shuffle, 'shuffle');

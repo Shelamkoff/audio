@@ -504,6 +504,20 @@ test('empty playlist transport is inert and replacing an active playlist aborts 
   player.destroy();
 });
 
+test('controller rejects malformed options before reading the base or changing native media', () => {
+  for(const options of [null,false,0,'',[],()=>{}]) {
+    const media=new Media();
+    assert.throws(()=>new AudioPlayer(media,()=>assert.fail('invalid options read the base'),options),TypeError);
+    assert.equal(media.loads,0);
+    assert.equal(media.preload,'');
+    assert.equal(media.plays.length,0);
+  }
+  const media=new Media();
+  const player=new AudioPlayer(media,()=> 'https://example.test/');
+  assert.equal(player.state.status,'empty');
+  player.destroy();
+});
+
 test('invalid public controller inputs are rejected without changing the active snapshot', async () => {
   const {player,media}=setup();media.ready();
   const state=player.state;

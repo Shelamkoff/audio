@@ -34,6 +34,7 @@ const mutants=[
   ['player.js','inherit interrupted intent on navigation','const interrupted=this.#reconcilePause(media);','const interrupted=false;'],
   ['player.js','treat natural completion as an unsolicited pause','media.paused && !media.ended && !this.#pending && this.#status===\'playing\'','media.paused && !this.#pending && this.#status===\'playing\''],
   ['player.js','allow ended or progress to precede an already present native error','if (media.error) {','if (type === \'error\' && media.error) {'],
+  ['player.js','accept malformed controller options',"    if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Expected audio player options');",''],
   ['player.js','resume manual navigation from a failed native resource','const resume = !media.error && (this.#scrub?.resume ?? this.#intent); this.#load(id);','const resume = this.#scrub?.resume ?? this.#intent; this.#load(id);'],
   ['player.js','hide native failure on boundary navigation','if (id === null) { if(media.error||interrupted)this.#emit();return false; }','if (id === null) { if(interrupted)this.#emit();return false; }'],
   ['player.js','hide native interruption on boundary navigation','if (id === null) { if(media.error||interrupted)this.#emit();return false; }','if (id === null) { if(media.error)this.#emit();return false; }'],
