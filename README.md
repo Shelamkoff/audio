@@ -31,7 +31,7 @@ player.destroy();
 
 A player owns a native audio element; importing the package is SSR-safe, but player creation requires a browser. Use `play()` within a user gesture and handle its rejected promise. Manual navigation preserves playback intent. Pending requests reject with `AbortError` when superseded. Current playback is retained if the selected ID and resolved source survive a playlist update. Shuffle changes traversal, not the playlist itself.
 
-Snapshots are immutable. Read the initial state through `player.state`; `subscribe` returns an idempotent unsubscribe function. Time is in seconds, volume in [0,1], playback rate in [0.5,2]. Native format and network support depend on the browser. The caller owns Blob URL lifetime.
+Snapshots are immutable. Read the initial state through `player.state`; `subscribe` returns an idempotent unsubscribe function. Time is in seconds, volume in [0,1], playback rate in [0.5,2]. Volume changes accept native mixer quantization of at most 0.00005 (0.005 percentage points) for interior values; 0 and 1 must be exact. Snapshots expose the actual native volume, not the requested value. Larger deviations or native setter failures reject with NotSupportedError. Native format and network support depend on the browser. The caller owns Blob URL lifetime.
 
 ## View
 

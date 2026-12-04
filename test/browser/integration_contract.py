@@ -68,9 +68,9 @@ with sync_playwright() as playwright:
     page.get_by_role('button', name='Play', exact=True).click()
     page.wait_for_function("player.state.status==='playing'&&!player.state.playPending")
     assert page.locator('.audio-player__status').is_hidden()
-    # Probe the real native implementation without assuming every engine
-    # supports arbitrary double-precision volume values. Success must match
-    # the exact request; failure must expose the actual effective setting.
+    # Probe the real native implementation, including native mixer
+    # quantization. The controller exposes the actual value; only small
+    # interior deviations are accepted, and the endpoints remain exact.
     native_volume=page.evaluate('''()=>{
       const slider=host.querySelector('.audio-player__volume'),observations=[];
       for(const requested of [0,.125,.4,.5,.1234,.99999,1]){
@@ -84,9 +84,15 @@ with sync_playwright() as playwright:
     print('Native volume observations:',native_volume)
     for observation in native_volume:
         assert observation['error'] in (None,'NotSupportedError'), observation
-        assert observation['native']==observation['state']==observation['slider'], observation
-        if observation['error'] is None:
-            assert observation['state']==observation['requested'], observation
+        assert observation['native']==observation['state'], observation
+        # Some engines serialize native ranges to 15 significant digits.
+        assert abs(observation['slider']-observation['state'])<=1e-14, observation
+        requested,actual=observation['requested'],observation['state']
+        acceptable=actual==requested if requested in (0,1) else abs(actual-requested)<=0.00005
+        if acceptable:
+            assert observation['error'] is None, observation
+        else:
+            assert observation['error']=='NotSupportedError', observation
 
     # Inject a deterministic precision-preserving native setter on the owned
     # real element. This separates the rendering contract from platform mixer

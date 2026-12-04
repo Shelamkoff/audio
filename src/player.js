@@ -18,6 +18,9 @@ import { PlaybackOrder } from './playback-order.js';
 const mediaEvents = ['loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','timeupdate','progress','seeking','seeked','volumechange','ratechange','emptied'];
 /** @type {readonly TimeRange[]} */
 const emptyRanges = Object.freeze([]);
+// Some native mixers quantize volume. Accept at most 0.005 percentage
+// points of absolute deviation, never an approximate silent/full endpoint.
+const volumeTolerance=0.00005;
 /** @param {string} name @param {string} message */
 const failure = (name, message) => new DOMException(message, name);
 const aborted = () => failure('AbortError', 'Playback request was superseded');
@@ -531,7 +534,11 @@ export class AudioPlayer {
   #setVolume(value) {
     const media=this.#audio(); numberIn(value,0,1,'volume');
     try { media.volume=value; } catch { throw failure('NotSupportedError','Volume cannot be changed'); }
-    if (media.volume !== value) throw failure('NotSupportedError','Volume cannot be changed');
+    const actual=media.volume;
+    if (!Number.isFinite(actual)||actual<0||actual>1||
+        ((value===0||value===1)?actual!==value:Math.abs(actual-value)>volumeTolerance)) {
+      throw failure('NotSupportedError','Volume cannot be changed');
+    }
   }
   /** @param {number} value */
   setVolume(value) { this.#audio(); try { this.#setVolume(value); } finally { this.#emit(); } }

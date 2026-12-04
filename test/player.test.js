@@ -1128,3 +1128,48 @@ test('native stop seek failure still publishes canceled play and paused state',a
     }
   }
 });
+
+test('native mixer quantization accepts only bounded deviations and publishes actual volume',()=>{
+  const media=new Media();
+  let actual=1;
+  let transform=value=>value;
+  Object.defineProperty(media,'volume',{configurable:true,get:()=>actual,set(value){actual=transform(value);}});
+  // Construction accepts the same bounded representation error as a setter.
+  transform=value=>value===.4?.39999160170555115:value;
+  const player=new AudioPlayer(media,()=> 'https://example.test/',{playlist:list('a'),volume:.4});
+  try{
+    assert.equal(player.state.volume,.39999160170555115);
+    const observed=[];player.subscribe(state=>observed.push(state.volume));
+    for(const [requested,effective] of [
+      [.5,.5000011920928955],[.1234,.12340465933084488],
+      [.99999,1],[.25,.25+0.000049],[.25,.25-0.000049],
+      [0,0],[1,1]
+    ]){
+      transform=()=>effective;
+      assert.doesNotThrow(()=>player.setVolume(requested));
+      assert.equal(player.state.volume,effective);
+      assert.equal(observed.at(-1),effective);
+    }
+    for(const [requested,effective] of [
+      [.25,.25+0.000051],[.25,.25-0.000051],
+      [0,0.000001],[1,.999999],[.6,.2]
+    ]){
+      transform=()=>effective;
+      assert.throws(()=>player.setVolume(requested),{name:'NotSupportedError'});
+      assert.equal(player.state.volume,effective);
+    }
+    transform=()=>actual;
+    assert.throws(()=>player.setVolume(.8),{name:'NotSupportedError'});
+    assert.equal(player.state.volume,.2);
+  }finally{player.destroy();}
+});
+
+test('native volume rejection preserves the effective setting even when the setter changes it and throws',()=>{
+  const {player,media}=setup();
+  let actual=media.volume;
+  Object.defineProperty(media,'volume',{configurable:true,get:()=>actual,set(value){actual=value;throw Error('native volume failure');}});
+  try{
+    assert.throws(()=>player.setVolume(.75),{name:'NotSupportedError'});
+    assert.equal(player.state.volume,.75);
+  }finally{player.destroy();}
+});
