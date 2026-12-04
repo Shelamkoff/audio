@@ -38,7 +38,7 @@ with sync_playwright() as playwright:
       window.host=document.querySelector('#host');
       window.validSrc=URL.createObjectURL(new Blob([Uint8Array.from(atob(wav),c=>c.charCodeAt(0))],{type:'audio/wav'}));
       window.invalidSrc=URL.createObjectURL(new Blob(['not audio'],{type:'audio/wav'}));
-      window.setup=()=>{
+      window.setup=(empty=false)=>{
         window.view?.destroy();window.player?.destroy();
         const create=document.createElement;
         document.createElement=function(tag,...args){
@@ -46,7 +46,7 @@ with sync_playwright() as playwright:
           if(tag==='audio')window.ownedMedia=node;
           return node;
         };
-        try{window.player=createAudioPlayer({preload:'none',playlist:new Playlist([{id:'good',src:validSrc,title:'Valid'},{id:'bad',src:invalidSrc,title:'Invalid'}])});}
+        try{window.player=createAudioPlayer({preload:'none',playlist:new Playlist(empty?[]:[{id:'good',src:validSrc,title:'Valid'},{id:'bad',src:invalidSrc,title:'Invalid'}])});}
         finally{document.createElement=create;}
         window.view=mountAudioPlayer(host,player);
       };
@@ -94,10 +94,11 @@ with sync_playwright() as playwright:
         else:
             assert observation['error']=='NotSupportedError', observation
 
-    # Inject a deterministic precision-preserving native setter on the owned
-    # real element. This separates the rendering contract from platform mixer
-    # rounding, system volume changes and unsupported native setters.
+    # The real playback/mixer probe is complete. Test deterministic control
+    # failure on a fresh empty controller so unrelated playback completion
+    # or error events cannot replace its action-status message.
     page.evaluate('''()=>{
+      setup(true);
       let actual=.1234,fail=false,writes=0,quantized=null;
       Object.defineProperty(ownedMedia,'volume',{configurable:true,get:()=>actual,set(value){
         writes++;if(fail)throw Error('unsupported volume');actual=quantized??value;
@@ -172,11 +173,12 @@ with sync_playwright() as playwright:
 
     # A current rejected command must restore both the exact effective volume
     # and its native slider while exposing the error on the initiating view.
-    page.evaluate('''()=>{
+    rejected_volume=page.evaluate('''()=>{
       volumeFixture.reject();window.beforeVolumeWrites=volumeFixture.writes;
       const slider=host.querySelector('.audio-player__volume');slider.value='.5';slider.dispatchEvent(new Event('input',{bubbles:true}));
+      return {message:host.querySelector('.audio-player__status').textContent,status:player.state.status,error:player.state.error};
     }''')
-    assert page.locator('.audio-player__status').first.inner_text()=='Unable to complete audio action'
+    assert rejected_volume=={'message':'Unable to complete audio action','status':'empty','error':None}, rejected_volume
     assert page.evaluate("""volumeFixture.writes===beforeVolumeWrites+1 &&
       volumeFixture.actual===.1234 && player.state.volume===.1234 &&
       [...host.querySelectorAll('.audio-player__volume')].every(slider=>slider.valueAsNumber===.1234)""")
