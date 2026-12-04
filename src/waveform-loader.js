@@ -12,6 +12,18 @@ let activeAnalyses=0;
 /** @type {Set<()=>void>} */
 const waitingAnalyses=new Set();
 
+/**
+ * Native signal dependencies propagate abort even when a host listener on
+ * the supplied signal stops immediate event propagation. Do not expose the
+ * dependent signal to the host's fetch implementation. Older engines fall
+ * back to observing the supplied signal itself.
+ * @param {AbortSignal|undefined} signal
+ * @returns {AbortSignal|undefined}
+ */
+function cancellationEvents(signal) {
+  return signal&&typeof AbortSignal.any==='function'?AbortSignal.any([signal]):signal;
+}
+
 function releaseAnalysis() {
   activeAnalyses--;
   for(const grant of waitingAnalyses){
@@ -28,10 +40,11 @@ function acquireAnalysis(signal) {
     return null;
   }
   if(waitingAnalyses.size>=waitingLimit)throw new DOMException('Too many queued waveform analyses','QuotaExceededError');
+  const events=cancellationEvents(signal);
   return new Promise((resolve,reject)=>{
     const cleanup=()=>{
       waitingAnalyses.delete(grant);
-      signal?.removeEventListener('abort',abort);
+      events?.removeEventListener('abort',abort);
     };
     const abort=()=>{
       if(!signal?.aborted)return;
@@ -43,7 +56,7 @@ function acquireAnalysis(signal) {
       activeAnalyses++;resolve();
     };
     waitingAnalyses.add(grant);
-    signal?.addEventListener('abort',abort);
+    events?.addEventListener('abort',abort);
   });
 }
 
@@ -86,10 +99,11 @@ function abortable(promise, signal, discard) {
   if (!signal) return promise;
   /** @type {{resolve:((value:T)=>void)|null,reject:((error:unknown)=>void)|null}} */
   const callbacks={resolve:null,reject:null};
+  const events=cancellationEvents(signal);
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       callbacks.resolve=null;callbacks.reject=null;
-      signal.removeEventListener('abort', abort);
+      events?.removeEventListener('abort', abort);
     };
     // dispatchEvent('abort') does not change the signal's aborted flag.
     // Keep the listener installed until a real abort or native settlement.
@@ -97,7 +111,7 @@ function abortable(promise, signal, discard) {
     callbacks.resolve=value=>{cleanup();resolve(value);};
     callbacks.reject=error=>{cleanup();reject(error);};
     observeAbortable(promise,callbacks,discard);
-    if (signal.aborted) abort(); else signal.addEventListener('abort', abort);
+    if (signal.aborted) abort(); else events?.addEventListener('abort', abort);
   });
 }
 
@@ -127,8 +141,9 @@ async function readUrl(url, maxBytes, signal) {
   const reader = body.getReader();
   // Cancel the reader directly as well as passing the signal to fetch. A
   // pending read then settles even if the response producer is stalled.
+  const events=cancellationEvents(signal);
   const abort = () => { if(signal?.aborted)void reader.cancel(signal.reason).catch(() => {}); };
-  signal?.addEventListener('abort',abort);
+  events?.addEventListener('abort',abort);
   let buffer = new Uint8Array(0);
   let length = 0;
   try {
@@ -153,7 +168,7 @@ async function readUrl(url, maxBytes, signal) {
     // The public loader boundary reconciles the error with cancellation.
     throw error;
   } finally {
-    signal?.removeEventListener('abort',abort);
+    events?.removeEventListener('abort',abort);
     reader.releaseLock();
   }
   return length===buffer.byteLength?buffer.buffer:buffer.slice(0,length).buffer;

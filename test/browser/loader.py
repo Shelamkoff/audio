@@ -57,6 +57,24 @@ with sync_playwright() as playwright:
       const corrupt=await rejected(loadAudioWaveform(new Blob(['not audio'])));
       const ctrl=new AbortController();const interrupted=loadAudioWaveform(blob,{signal:ctrl.signal});ctrl.abort();
       const abort=await rejected(interrupted);
+      // Native signal dependency must survive an earlier host abort listener
+      // stopping propagation. Exercise an actual pending ReadableStream read.
+      const blocked=new AbortController();let blockedPull,blockedController,blockedCanceled=0;
+      blocked.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
+      const reading=new Promise(resolve=>{blockedPull=resolve;});
+      const blockedBody=new ReadableStream({start(c){blockedController=c;},
+        pull(){blockedPull();return new Promise(()=>{});},cancel(){blockedCanceled++;}},{highWaterMark:0});
+      let blockedResult,blockedLocked,timer;
+      try{
+        window.fetch=async()=>new Response(blockedBody);
+        const reason=new Error('blocked abort delivery');
+        const pending=loadAudioWaveform('/blocked',{signal:blocked.signal}).then(()=>false,error=>error===reason);
+        await reading;
+        blocked.abort(reason);
+        blockedResult=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve('timeout'),1000);})]);
+        blockedLocked=blockedBody.locked;
+        if(blockedResult==='timeout'){blockedController.close();await pending;}
+      }finally{clearTimeout(timer);window.fetch=nativeFetch;}
       // A stream without a declared length still must be capped and canceled.
       const original=window.fetch;let canceled=false;
       try {
@@ -69,7 +87,7 @@ with sync_playwright() as playwright:
         return loadAudioWaveform(source,{bins:2,signal});
       }});
       window.player=player;window.stop=stop;window.src=src;
-      return {local,remote,crossBlob,crossFile,crossLimit,partial,limit,duration,samples,corrupt,abort,streamed,canceled};
+      return {local,remote,crossBlob,crossFile,crossLimit,partial,limit,duration,samples,corrupt,abort,streamed,canceled,blockedResult,blockedLocked,blockedCanceled};
     }''', {'files':files, 'wav':base64.b64encode(encoded).decode()})
     for key in ['local','remote','crossBlob','crossFile']:
         assert len(result[key]) == 2 and abs(result[key][0]-.25)<.001 and abs(result[key][1]-.75)<.001, result
@@ -77,6 +95,7 @@ with sync_playwright() as playwright:
     for key in ['limit','crossLimit','duration','samples','streamed']:
         assert result[key]=='RangeError', result
     assert result['corrupt'] is not None and result['abort']=='AbortError' and result['canceled'], result
+    assert result['blockedResult'] is True and result['blockedLocked'] is False and result['blockedCanceled']==1, result
     page.wait_for_function("player.state.currentTrack.waveform?.length===2")
     assert page.evaluate('player.state.currentTrack.waveform[1]>.749')
     assert page.evaluate('player.state.error===null')

@@ -32,8 +32,9 @@ function fixture(t){
       native.push(job);return promise;
     }
   };
-  function request(id){
+  function request(id,blockAbort=false){
     const controller=new AbortController();
+    if(blockAbort)controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
     const entry={id,controller,outcome:null};
     const observed=loadAudioWaveform('https://example.test/'+id,{signal:controller.signal})
       .then(value=>{entry.outcome={value};},error=>{entry.outcome={error};});
@@ -51,6 +52,8 @@ function fixture(t){
 }
 
 test('scheduler bounds native decoding across requests, preserves FIFO, and removes canceled waiters',async t=>{
+  const originalAny=AbortSignal.any;AbortSignal.any=undefined;
+  t.after(()=>{AbortSignal.any=originalAny;});
   const f=fixture(t);
   const a=f.request('a'),b=f.request('b');
   await until(()=>f.native.length>=2,'two active native decoders');
@@ -157,4 +160,28 @@ test('a queued request aborted immediately after being granted never reads its s
   f.native[1].settle();f.native[2].settle();
   await Promise.all([a,b,c,d].map(x=>x.observed));
   assert.deepEqual(d.outcome,{value:[.5]});
+});
+
+test('native dependent signals promptly remove blocked-abort waiters without releasing active decoders',async t=>{
+  const f=fixture(t);
+  const a=f.request('a',true),b=f.request('b',true);
+  await until(()=>f.native.length>=2,'two active decoders');
+  const c=f.request('c',true),d=f.request('d');
+  await tick();
+  assert.deepEqual(f.fetched,['a','b']);
+  const reason=Error('host stopped abort delivery');
+  c.controller.signal.dispatchEvent(new Event('abort'));await tick();
+  assert.equal(c.outcome,null);
+  c.controller.abort(reason);a.controller.abort(reason);
+  await tick();
+  assert.equal(c.outcome?.error,reason);
+  assert.equal(a.outcome?.error,reason);
+  assert.deepEqual(f.fetched,['a','b']);
+  f.native[0].settle(true);
+  await until(()=>f.native.length>=3,'surviving waiter starts after native settlement');
+  assert.deepEqual(f.fetched,['a','b','d']);
+  f.native[1].settle();f.native[2].settle();
+  await Promise.all([a,b,c,d].map(x=>x.observed));
+  assert.deepEqual(d.outcome,{value:[.5]});
+  assert.equal(f.maximum,2);
 });

@@ -281,12 +281,16 @@ test('queued fetch, Blob read and decode failures preserve the authoritative abo
   }
 });
 
-test('synthetic abort events neither settle native operations nor remove the real abort listener',async()=>{
+async function verifyAbortDelivery(legacy){
+  const originalAny=AbortSignal.any;
+  if(legacy)AbortSignal.any=undefined;
+  try {
   for(const stage of ['fetch','blob','decode']){
     const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
     const previousRead=Blob.prototype.arrayBuffer;
     const operation=defer(),started=defer(),abort=new AbortController();
     const reason=new Error('real cancellation of '+stage);
+    if(!legacy)abort.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
     const native=()=>{started.resolve();return operation.promise;};
     let outcome,observed;
     try{
@@ -312,4 +316,7 @@ test('synthetic abort events neither settle native operations nor remove the rea
       else globalThis.OfflineAudioContext=previousDecoder;
     }
   }
-});
+  }finally{AbortSignal.any=originalAny;}
+}
+test('legacy signal observation ignores synthetic abort without consuming the actual listener',()=>verifyAbortDelivery(true));
+test('native signal dependencies cancel fetch, Blob read and decode despite blocked abort delivery',()=>verifyAbortDelivery(false));

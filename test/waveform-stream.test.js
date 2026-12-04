@@ -226,7 +226,10 @@ test('canceling an in-flight read does not await a stalled stream cancel algorit
 });
 
 test('synthetic abort cannot truncate a partially collected response or consume the real abort listener',async t=>{
-  for(const cancel of [false,true])await t.test(cancel?'real abort after synthetic event':'complete after synthetic event',async t=>{
+  for(const legacy of [true,false])for(const cancel of [false,true])await t.test((legacy?'legacy':'dependent')+' '+(cancel?'real abort':'complete'),async t=>{
+    const originalAny=AbortSignal.any;
+    if(legacy)AbortSignal.any=undefined;
+    t.after(()=>{AbortSignal.any=originalAny;});
     let controller,started,canceled=0,pulls=0,decoded=0;
     const reading=new Promise(resolve=>{started=resolve;});
     const body=new ReadableStream({
@@ -241,6 +244,7 @@ test('synthetic abort cannot truncate a partially collected response or consume 
       decoded++;assert.deepEqual([...new Uint8Array(bytes)],[1,2,3,4,5]);
     });
     const abort=new AbortController(),reason=new Error('actual stream cancellation');
+    if(!legacy)abort.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
     let outcome;
     const observed=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal})
       .then(value=>{outcome={value};},error=>{outcome={error};});
