@@ -202,3 +202,5 @@ See [architecture and contract](https://github.com/Shelamkoff/audio/blob/master/
 MIT
 
 The shared custom selector uses borderless options with a filled active descendant and a separate selected-value check. Customize `--audio-select-active-bg` and `--audio-select-active-text` as a contrast-preserving pair (defaults to the player accent/on-accent); `--audio-select-selected-bg` controls the committed option background. The keyboard focus indicator on the trigger is retained. Forced-colors mode uses the system highlight and text colors for options and retains accessibility borders on the panel and trigger.
+
+CI actions are pinned to immutable commit hashes matching the verified workflow revisions. Dependabot proposes npm and GitHub Actions updates for review; updates are not automatically merged. GitHub Pages is an alpha preview, built after the core tests; it is not a stable-release acceptance gate. Stable release requires passing the complete browser matrix and the outstanding physical-device and accessibility acceptance.
