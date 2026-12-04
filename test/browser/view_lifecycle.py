@@ -383,9 +383,10 @@ with sync_playwright() as playwright:
     # A player embedded in a host form must not have its native controls
     # reset, even when moved under a different form after mounting.
     reset()
+    page.evaluate('player.seek(5);player.setVolume(.125)')
+    page.wait_for_function('!player.state.seeking&&Math.abs(player.state.currentTime-5)<.2')
     forms=page.evaluate('''()=>{
       const results=[];
-      player.seek(5);player.setVolume(.1234);
       const volume=root.querySelector('.audio-player__volume');
       const session=player.beginScrub();session.preview(7);
       try{
@@ -406,12 +407,12 @@ with sync_playwright() as playwright:
       return results;
     }''')
     for actual in forms:
-        assert actual=={'host':'initial','seek':7,'volume':.1234,'seekOwner':True,'volumeOwner':True,
+        assert actual=={'host':'initial','seek':7,'volume':.125,'seekOwner':True,'volumeOwner':True,
                        'snapshot':True,'preview':7,'fields':['host-field']}, forms
     page.evaluate('''()=>{const form=document.createElement('form');document.querySelector('#host').append(form);form.append(holder);form.reset();seek.focus();}''')
     page.keyboard.press('ArrowRight')
     page.wait_for_function('!player.state.seeking&&player.state.scrubTime===null&&Math.abs(player.state.currentTime-10)<.2')
-    assert page.evaluate("Math.abs(seek.valueAsNumber-10)<.2&&root.querySelector('.audio-player__volume').valueAsNumber===.1234")
+    assert page.evaluate("Math.abs(seek.valueAsNumber-10)<.2&&root.querySelector('.audio-player__volume').valueAsNumber===.125")
     print('PASS: host form reset preserves playback and preview controls, form data and keyboard seeking')
 
     # Retained immutable rows must not read DOM attributes on metadata edits
