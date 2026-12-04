@@ -380,6 +380,40 @@ with sync_playwright() as playwright:
         assert abs(actual['fill']-position/30*100)<.001, no_op_seek
     print('PASS: direct seek no-op, changed position and rejected seek keep both native inputs synchronized')
 
+    # A player embedded in a host form must not have its native controls
+    # reset, even when moved under a different form after mounting.
+    reset()
+    forms=page.evaluate('''()=>{
+      const results=[];
+      player.seek(5);player.setVolume(.1234);
+      const volume=root.querySelector('.audio-player__volume');
+      const session=player.beginScrub();session.preview(7);
+      try{
+        for(const id of ['','host-form']){
+          const form=document.createElement('form');form.id=id;
+          const field=document.createElement('input');field.name='host-field';field.defaultValue='initial';
+          document.querySelector('#host').append(form);form.append(field,holder);
+          field.value='edited';
+          const before=player.state;
+          form.reset();
+          results.push({host:field.value,seek:seek.valueAsNumber,volume:volume.valueAsNumber,
+            seekOwner:seek.form===null,volumeOwner:volume.form===null,
+            snapshot:player.state===before,preview:player.state.scrubTime,
+            fields:[...new FormData(form).keys()]});
+          form.before(holder);form.remove();
+        }
+      }finally{session.cancel();}
+      return results;
+    }''')
+    for actual in forms:
+        assert actual=={'host':'initial','seek':7,'volume':.1234,'seekOwner':True,'volumeOwner':True,
+                       'snapshot':True,'preview':7,'fields':['host-field']}, forms
+    page.evaluate('''()=>{const form=document.createElement('form');document.querySelector('#host').append(form);form.append(holder);form.reset();seek.focus();}''')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function('!player.state.seeking&&player.state.scrubTime===null&&Math.abs(player.state.currentTime-10)<.2')
+    assert page.evaluate("Math.abs(seek.valueAsNumber-10)<.2&&root.querySelector('.audio-player__volume').valueAsNumber===.1234")
+    print('PASS: host form reset preserves playback and preview controls, form data and keyboard seeking')
+
     # Retained immutable rows must not read DOM attributes on metadata edits
     # or moves. Count the reads, not just mutations (which miss no-op reads).
     reset()

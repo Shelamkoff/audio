@@ -27,6 +27,8 @@ MUTANTS = (
     (VIEW, 'view.js', 'disable a valid native range when duration is unknown',
      "available && !state.isLive && range!==undefined && range.end>range.start && state.status!=='error'",
      "available && !state.isLive && state.duration!==null && range!==undefined && range.end>range.start && state.status!=='error'"),
+    (VIEW, 'view.js', 'associate internal range controls with the host form',
+     "node.setAttribute('form','');", ''),
     (VIEW, 'view.js', 'read document focus instead of shadow focus',
      'const focused=treeFocus(), documentFocus=doc.activeElement;',
      'const focused=doc.activeElement, documentFocus=doc.activeElement;'),

@@ -131,7 +131,13 @@ export function mountAudioPlayer(holder, player, options = {}) {
   /** @param {HTMLButtonElement} node @param {string} label @param {import('./view-graphics.js').ControlIcon} icon */
   function updateIcon(node,label,icon) { if(node.title!==label){node.setAttribute('aria-label',label);node.title=label;} setControlIcon(node,icon); }
   /** @param {string} label @param {string} className */
-  function slider(label,className) { const node=element('input',className); node.type='range'; node.setAttribute('aria-label',label); return node; }
+  function slider(label,className) {
+    const node=element('input',className); node.type='range'; node.setAttribute('aria-label',label);
+    // These are view controls, not host form fields. In particular a native
+    // form reset must never overwrite the controller's authoritative values.
+    node.setAttribute('form','');
+    return node;
+  }
   const root=element('section','audio-player audio-player--'+layout); root.setAttribute('role','region'); root.setAttribute('aria-label',text.region); root.dataset.theme=theme;
   const primary=element('div','audio-player__primary');
   const lead=element('div','audio-player__lead');
