@@ -342,6 +342,44 @@ with sync_playwright() as playwright:
         assert abs(actual['fraction']-fraction)<.001, buffer_checks
     print('PASS: unchanged buffer projection avoids reads; buffer, seek bounds, duration and timeline changes invalidate it')
 
+    # A successful direct native seek may be quantized to its current
+    # position. Even without a new snapshot, repair the initiating range.
+    no_op_seek=page.evaluate('''()=>{
+      let actual=5,writes=0,mode='noop';
+      const holder=document.createElement('div');document.querySelector('#host').append(holder);
+      const other=mountView(holder,player,{layout:'standard',timeline:'progress'});
+      const inputs=[seek,holder.querySelector('.audio-player__seek')];
+      const area=root.querySelector('.audio-player__seek-area');
+      const results=[];
+      try{
+        Object.defineProperty(rangeMedia,'currentTime',{configurable:true,get:()=>actual,set(value){
+          writes++;
+          if(mode==='throw')throw new DOMException('Native seek unavailable','InvalidStateError');
+          if(mode==='change')actual=value;
+        }});
+        rangeMedia.dispatchEvent(new Event('timeupdate'));
+        const capture=before=>({
+          same:player.state===before,position:player.state.currentTime,
+          inputs:inputs.map(node=>node.valueAsNumber),
+          fill:parseFloat(area.style.getPropertyValue('--_audio-range-value')),
+          writes
+        });
+        for(const [nextMode,value] of [['noop','5.0001'],['change','7'],['throw','8']]){
+          mode=nextMode;const before=player.state;
+          seek.value=value;seek.dispatchEvent(new Event('input',{bubbles:true}));
+          results.push(capture(before));
+        }
+        return results;
+      }finally{
+        delete rangeMedia.currentTime;
+        other.destroy();holder.remove();
+      }
+    }''')
+    for actual,(same,position,writes) in zip(no_op_seek,[(True,5,1),(False,7,2),(True,7,3)],strict=True):
+        assert actual['same']==same and actual['position']==position and actual['inputs']==[position,position] and actual['writes']==writes, no_op_seek
+        assert abs(actual['fill']-position/30*100)<.001, no_op_seek
+    print('PASS: direct seek no-op, changed position and rejected seek keep both native inputs synchronized')
+
     # Retained immutable rows must not read DOM attributes on metadata edits
     # or moves. Count the reads, not just mutations (which miss no-op reads).
     reset()

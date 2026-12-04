@@ -60,6 +60,8 @@ MUTANTS = (
      'if(previousState?.muted!==state.muted){', 'if(previousState===null){'),
     (VIEW, 'view.js', 'inspect all retained row metadata on each playlist edit',
      "if(row.track===null || (row.track.title||text.untitled)!==name || (row.track.artist||'')!==artist)", 'if(true)'),
+    (VIEW, 'view.js', 'leave a successful no-op direct seek unsynchronized',
+     'if(!disposed&&player.state===before)update(before);', ''),
     (VIEW, 'view.js', 'do not synchronize the shared seek position',
      'const actualSeek=syncSeek(seekValue,minimum,maximum);', 'const actualSeek=seek.valueAsNumber;'),
     (VIEW, 'view-graphics.js', 'rebuild waveform for equal sample values',

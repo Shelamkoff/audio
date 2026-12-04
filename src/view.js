@@ -483,7 +483,16 @@ export function mountAudioPlayer(holder, player, options = {}) {
   seekArea.addEventListener('lostpointercapture',event=>{if(gesture?.pointerId===event.pointerId)finishGesture(false);},eventOptions);
   doc.defaultView?.addEventListener('blur',()=>finishGesture(false),eventOptions);
   seek.addEventListener('blur',()=>{delete seekArea.dataset.pointer;delete seekArea.dataset.keyboard;finishGesture(false);},eventOptions);
-  seek.addEventListener('input',()=>{if(!gesture)run(()=>player.seek(seek.valueAsNumber));},eventOptions);
+  seek.addEventListener('input',()=>{
+    if(gesture)return;
+    run(()=>{
+      const before=player.state;
+      player.seek(seek.valueAsNumber);
+      // A successful native seek can leave the actual position unchanged.
+      // No new snapshot is emitted, but the initiating input was edited.
+      if(!disposed&&player.state===before)update(before);
+    });
+  },eventOptions);
   seek.addEventListener('keydown',event=>{
     // Escape belongs to the active scrub, not an enclosing editor/dialog.
     if(event.key==='Escape'&&gesture){event.preventDefault();event.stopPropagation();finishGesture(false);return;}
