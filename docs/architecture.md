@@ -199,3 +199,7 @@ Waveform requests default to a 60,000 ms deadline covering admission and asynchr
 ## Bounded uncompressed PCM analysis
 
 Opt-in mode pcm-wav validates little-endian RIFF/WAVE container size, chunk bounds/padding, at most 4,096 chunks, unique fmt/data chunks, standard integer PCM (8/16/24/32-bit) or 32-bit IEEE float format, channel/sample layout, duration and total sample count before scanning. The strict mode never invokes a native decoder or allocates an AudioBuffer. It scans original interleaved samples directly into the requested equal-duration peak bins and yields cooperatively every 262,144 samples while retaining its analysis slot until completion. The native default is unchanged and remains appropriate only for sources whose decoding cost is trusted; use server-side waveform metadata for untrusted compressed formats.
+
+## Cooperative native peak scan
+
+After native decode succeeds, admission remains owned until peak scanning completes. Large decoded buffers are scanned through contiguous zero-copy subarray views, splitting each original bin as needed to yield after 262,144 samples. Maxima combine associatively, preserving exact synchronous peak results. Abort during scanning cancels a task yield and releases the slot; abort during a still-pending native decode transfers slot release to actual native settlement. The public synchronous PCM helper is unchanged.

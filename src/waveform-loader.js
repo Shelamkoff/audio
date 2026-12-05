@@ -320,6 +320,41 @@ export async function loadAudioWaveform(source, options = {}) {
   }
 }
 
+
+/**
+ * Large decoded buffers are scanned cooperatively without allocating another
+ * full PCM buffer. Each original bin is split into contiguous subarray views;
+ * taking the maximum of partial maxima is exactly the synchronous result.
+ * @param {AudioBuffer} audio @param {number} bins @param {AbortSignal|undefined} signal
+ * @returns {Promise<readonly number[]>}
+ */
+async function readDecodedPeaks(audio,bins,signal){
+  const channels=Array.from({length:audio.numberOfChannels},(_,index)=>audio.getChannelData(index));
+  if(audio.length*audio.numberOfChannels<=analysisSampleBatch)return createWaveformPeaks(channels,bins);
+  const length=audio.length,count=Math.min(bins,length);
+  const peaks=new Array(count).fill(0);
+  let budget=analysisSampleBatch;
+  for(const channel of channels){
+    if(channel.length!==length)throw new TypeError('Invalid decoded PCM channel length');
+    for(let bin=0;bin<count;bin++){
+      let offset=Math.floor(bin*length/count);
+      const end=Math.floor((bin+1)*length/count);
+      while(offset<end){
+        const stop=Math.min(end,offset+budget);
+        const partial=createWaveformPeaks([channel.subarray(offset,stop)],1)[0]??0;
+        peaks[bin]=Math.max(peaks[bin],partial);
+        budget-=stop-offset;offset=stop;
+        if(budget===0){
+          budget=analysisSampleBatch;
+          await yieldReadTask(signal);
+          signal?.throwIfAborted();
+        }
+      }
+    }
+  }
+  return Object.freeze(peaks);
+}
+
 /** @param {Blob|string} source @param {WaveformLoadOptions} options */
 async function readWaveform(source,options) {
   const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,signal,mode='native'} = options;
@@ -366,12 +401,16 @@ async function readWaveform(source,options) {
     if(mode==='pcm-wav')return await readPcmWaveform(bytes,bins,maxDuration,maxSamples,signal);
     const decoder = new OfflineAudioContext(1,1,16000);
     const native=decoder.decodeAudioData(bytes);
-    releaseAfterNative(native);
-    ownsSlot=false; // Native settlement now owns release.
-    const audio = await abortable(native,signal);
+    let audio;
+    try{audio=await abortable(native,signal);}
+    catch(error){
+      releaseAfterNative(native);
+      ownsSlot=false; // Native settlement now owns release.
+      throw error;
+    }
     signal?.throwIfAborted();
     if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
-    return createWaveformPeaks(Array.from({length:audio.numberOfChannels},(_,index)=>audio.getChannelData(index)),bins);
+    return await readDecodedPeaks(audio,bins,signal);
   } catch(error) {
     // At the public async boundary, cancellation has the same precedence
     // for fetch, Blob reads and decode as it has for pending stream reads.
