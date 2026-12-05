@@ -66,6 +66,8 @@ const mutants=[
   ['player.js','discard original playback intent on navigation during scrub','const resume = !media.error && (this.#scrub?.resume ?? this.#intent); this.#load(id);','const resume = !media.error && this.#intent; this.#load(id);'],
   ['player.js','reassign an unchanged resolved media URL','else if(media.src!==url) media.src = url;','else media.src = url;'],
   ['player.js','restart a confirmed empty recording in repeat mode',"const next=effectiveDuration(media)===0&&this.#repeat!=='off'?null:this.#order.afterEnd(this.#selected,this.#repeat);","const next=this.#order.afterEnd(this.#selected,this.#repeat);"],
+  ['player.js','misclassify successful native play at completion as abort',"    // Fulfillment is authoritative evidence that the current play request\n    // started. Very short media can already be at a native completion when\n    // the reaction runs. This is not an unsolicited pause or failed play.\n    if(!nativeError && !error && this.#media.paused && this.#media.ended){\n      attempt.resolve();this.#completeEnd(this.#media);return;\n    }\n",''],
+  ['player.js','treat failed native play at completion as success',"if(!nativeError && !error && this.#media.paused && this.#media.ended){","if(this.#media.paused && this.#media.ended){"],
   ['player.js','reload a fully seekable repeated recording','if (!reuse) this.#load(next);','this.#load(next);'],
   ['playback-order.js','lose selected leader when replacing shuffle','next.unshift(selected);','next.push(selected);'],
   ['playback-order.js','wrap manual navigation when repeat is off',"if (repeat !== 'all') return null;",""],

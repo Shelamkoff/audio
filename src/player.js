@@ -422,6 +422,12 @@ export class AudioPlayer {
     if (this.#pending !== attempt || !this.#media) return;
     this.#pending = null;attempt.reaction.settle=null;
     const nativeError = this.#media.error;
+    // Fulfillment is authoritative evidence that the current play request
+    // started. Very short media can already be at a native completion when
+    // the reaction runs. This is not an unsolicited pause or failed play.
+    if(!nativeError && !error && this.#media.paused && this.#media.ended){
+      attempt.resolve();this.#completeEnd(this.#media);return;
+    }
     if (nativeError || error || this.#media.paused) {
       const reason = nativeError ? nativeFailure(nativeError.code) : error ?? nativeFailure(1);
       this.#intent = false; this.#buffering = false; this.#error = reason;
@@ -566,6 +572,25 @@ export class AudioPlayer {
   /** @param {number} value */
   setPlaybackRate(value) { this.#audio(); try { this.#setRate(value); } finally { this.#emit(); } }
 
+  /** @param {HTMLAudioElement} media */
+  #completeEnd(media) {
+    // A confirmed empty recording cannot make progress in repeat mode.
+    // Stop rather than repeatedly starting an empty source or playlist.
+    // A contradictory native zero duration is unknown, not empty.
+    const next=effectiveDuration(media)===0&&this.#repeat!=='off'?null:this.#order.afterEnd(this.#selected,this.#repeat);
+    this.#cancel(); this.#status='ended';
+    if (next !== null) {
+      // Native play() rewinds an ended, fully seekable finite resource.
+      // Preserve its metadata and buffer instead of reloading on repeat.
+      const ranges=media.seekable;
+      const reuse=next===this.#selected && Number.isFinite(media.duration) && media.duration>0 &&
+        ranges.length===1 && ranges.start(0)===0 && ranges.end(0)>=media.duration;
+      if (!reuse) this.#load(next);
+      void this.#start().catch(()=>{}); return;
+    }
+    this.#emit();
+  }
+
   /** @param {string} type */
   #onMedia(type) {
     const media=this.#media;
@@ -581,20 +606,7 @@ export class AudioPlayer {
       this.#emit();return;
     }
     if (type === 'ended' && media.ended && media.paused && this.#intent) {
-      // A confirmed empty recording cannot make progress in repeat mode.
-      // Stop rather than repeatedly starting an empty source or playlist.
-      // A contradictory native zero duration is unknown, not empty.
-      const next=effectiveDuration(media)===0&&this.#repeat!=='off'?null:this.#order.afterEnd(this.#selected,this.#repeat);
-      this.#cancel(); this.#status='ended';
-      if (next !== null) {
-        // Native play() rewinds an ended, fully seekable finite resource.
-        // Preserve its metadata and buffer instead of reloading on repeat.
-        const ranges=media.seekable;
-        const reuse=next===this.#selected && Number.isFinite(media.duration) && media.duration>0 &&
-          ranges.length===1 && ranges.start(0)===0 && ranges.end(0)>=media.duration;
-        if (!reuse) this.#load(next);
-        void this.#start().catch(()=>{}); return;
-      }
+      this.#completeEnd(media);return;
     } else if (type==='playing' && this.#intent && !media.paused && !media.ended) {
       this.#status='playing';
     } else if (type==='waiting' && this.#intent) this.#buffering=true;

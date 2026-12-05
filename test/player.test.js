@@ -1214,3 +1214,64 @@ test('zero-duration completion without repeat can advance and contradictory zero
   media.plays.at(-1).resolve();await flush();
   assert.equal(player.state.status,'playing');player.destroy();
 });
+
+test('fulfilled native play at completion resolves and traverses exactly once',async()=>{
+  for(const [ids,repeat,expected] of [
+    [['a'],'off',null],[['a','b'],'off','b'],[['a','b'],'one','a'],
+    [['a'],'all','a'],[['a','b'],'all','b']
+  ]){
+    const {player,media}=setup(list(...ids),{repeat});
+    try{
+      media.ready(.125);
+      const play=media.play.bind(media);
+      media.play=()=>{if(media.ended)media.currentTime=0;return play();};
+      const states=[];player.subscribe(state=>states.push(state));
+      const first=player.play();
+      // The successful native play reaction is delivered at a real native
+      // completion, before a queued ended event is handled.
+      media.currentTime=.125;media.ended=true;media.paused=true;
+      media.plays[0].resolve();
+      assert.equal(await first.then(()=>null,error=>error.name),null);
+      assert.equal(player.state.error,null);
+      assert.equal(player.state.currentTrack.id,expected??'a');
+      assert.equal(player.state.playPending,expected!==null);
+      assert.equal(media.plays.length,expected===null?1:2);
+      assert.equal(media.loads,expected==='b'?2:1);
+      const snapshot=player.state;
+      media.fire('ended');
+      assert.equal(player.state,snapshot,'old ended event must not traverse twice');
+      assert.ok(states.every(state=>state.error===null));
+      if(expected===null)assert.equal(player.state.status,'ended');
+      else{
+        media.plays[1].resolve();await flush();
+        assert.equal(player.state.status,'playing');
+        assert.equal(player.state.playPending,false);
+      }
+    }finally{player.destroy();}
+  }
+});
+
+test('native error, rejected play and explicit cancellation still take precedence over completion',async()=>{
+  for(const reason of ['native','rejected','canceled']){
+    const {player,media}=setup(list('a','b'));
+    try{
+      media.ready(.125);
+      const pending=player.play();
+      const outcome=pending.then(()=>null,error=>error.name);
+      media.currentTime=.125;media.ended=true;media.paused=true;
+      if(reason==='native'){
+        media.error={code:2};media.plays[0].resolve();
+      }else if(reason==='rejected'){
+        media.plays[0].reject(new DOMException('native abort','AbortError'));
+      }else{
+        player.pause();media.plays[0].resolve();
+      }
+      assert.equal(await outcome,reason==='native'?'NetworkError':'AbortError');
+      media.fire('ended');
+      assert.equal(player.state.currentTrack.id,'a');
+      assert.equal(media.plays.length,1);
+      assert.equal(player.state.playPending,false);
+      assert.equal(player.state.error?.code??null,reason==='native'?'network':reason==='rejected'?'aborted':null);
+    }finally{player.destroy();}
+  }
+});
