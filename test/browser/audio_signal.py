@@ -1,7 +1,9 @@
 """Capture real decoded PCM through Web Audio during a Chromium scrub.
 
-This measures the stable preview's silence and the resumed recording segment,
-not speaker output or sample-perfect transients at the pause/seek boundary.
+This measures stable preview silence and resumed recording segment, and
+records adjacent-sample discontinuities around pause/seek/resume boundaries.
+Phase labels are callback-time observations, not sample-accurate command
+timestamps. The test does not certify physical output or click-free playback.
 """
 import base64
 import io
@@ -59,15 +61,24 @@ with sync_playwright() as playwright:
       window.mediaSource=context.createMediaElementSource(media);
       mediaSource.connect(meter);meter.connect(context.destination);
       window.pcmFrames=[];window.pcmPhase='idle';
+      let lastSample=null,lastPhase='idle';
       meter.onaudioprocess=event=>{
         const samples=event.inputBuffer.getChannelData(0);
-        let sum=0,peak=0,crossings=0,previous=0;
+        let sum=0,peak=0,crossings=0,previous=0,maxStep=0,nonzero=0,finite=true;
+        const phaseBoundary=lastPhase!==pcmPhase;
         for(const sample of samples){
+          finite=finite&&Number.isFinite(sample);
           sum+=sample*sample;peak=Math.max(peak,Math.abs(sample));
+          if(Math.abs(sample)>1e-4)nonzero++;
+          if(lastSample!==null)maxStep=Math.max(maxStep,Math.abs(sample-lastSample));
+          lastSample=sample;
           const sign=Math.sign(sample);
           if(sign!==0){if(previous!==0&&previous!==sign)crossings++;previous=sign;}
         }
-        pcmFrames.push({phase:pcmPhase,rms:Math.sqrt(sum/samples.length),peak,frequency:crossings*context.sampleRate/(2*samples.length)});
+        pcmFrames.push({phase:pcmPhase,rms:Math.sqrt(sum/samples.length),peak,
+          frequency:crossings*context.sampleRate/(2*samples.length),
+          maxStep,nonzero,finite,phaseBoundary,blockSeconds:samples.length/context.sampleRate});
+        lastPhase=pcmPhase;
         // Output is intentionally silent; only input PCM is measured.
       };
       document.querySelector('#start').addEventListener('click',()=>{
@@ -100,6 +111,23 @@ with sync_playwright() as playwright:
         assert all(.12 < x['rms'] < .4 and abs(x['frequency']-880)<30 for x in after), after
         assert page.evaluate('writes===1 && player.state.scrubTime===null && player.state.currentTime>=15')
         assert not errors, errors
+        frames = page.evaluate('pcmFrames')
+        assert frames and all(x['finite'] and 0 <= x['peak'] <= .5 and
+                              math.isfinite(x['maxStep']) and 0 <= x['maxStep'] <= 1
+                              for x in frames), frames
+        # Include the first callbacks after each command, rather than only the
+        # late stable windows used for frequency and silence assertions.
+        transitions = {}
+        for phase in ('drag', 'after'):
+            window = [x for x in frames if x['phase'] == phase][:4]
+            assert window and window[0]['phaseBoundary'], window
+            transitions[phase] = {
+                'maxAdjacentSampleStep': max(x['maxStep'] for x in window),
+                'nonzeroSamplesPerBlock': [x['nonzero'] for x in window],
+                'peakPerBlock': [x['peak'] for x in window],
+                'blockSeconds': window[0]['blockSeconds'],
+            }
+        print('DIAGNOSTIC: decoded transition windows (not a click-free certification)', transitions)
         print('PASS: real decoded PCM before scrub, silent stable preview, resumed target-frequency PCM, one native seek', {
             'beforeRms':max(x['rms'] for x in before), 'previewPeak':max(x['peak'] for x in during),
             'afterRms':max(x['rms'] for x in after), 'afterFrequency':sum(x['frequency'] for x in after)/len(after)})
