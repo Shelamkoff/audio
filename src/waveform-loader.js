@@ -303,20 +303,31 @@ export async function loadAudioWaveform(source, options = {}) {
   const {timeoutMs=60_000,signal:caller,...limits}=options;
   caller?.throwIfAborted();
   // Null explicitly opts out and retains the caller's original signal.
-  if(timeoutMs===null)return readWaveform(source,{...limits,...(caller?{signal:caller}:{})});
-  positiveInteger(timeoutMs,'timeoutMs');
-  if(timeoutMs>2_147_483_647)throw new TypeError('Invalid timeoutMs');
-  const controller=new AbortController();
-  const events=cancellationEvents(caller);
-  const forward=()=>{if(caller?.aborted)controller.abort(caller.reason);};
-  const timer=setTimeout(()=>controller.abort(new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
+  let signal=caller;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer;
+  /** @type {AbortSignal|undefined} */ let events;
+  /** @type {(()=>void)|undefined} */ let forward;
+  if(timeoutMs!==null){
+    positiveInteger(timeoutMs,'timeoutMs');
+    if(timeoutMs>2_147_483_647)throw new TypeError('Invalid timeoutMs');
+    const controller=new AbortController();
+    signal=controller.signal;
+    events=cancellationEvents(caller);
+    forward=()=>{if(caller?.aborted)controller.abort(caller.reason);};
+    timer=setTimeout(()=>controller.abort(new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
+  }
   try{
-    events?.addEventListener('abort',forward);
-    // Keep timeout and caller cancellation private to this operation.
-    return await readWaveform(source,{...limits,signal:controller.signal});
+    if(forward)events?.addEventListener('abort',forward);
+    // Reconcile cancellation at the actual public promise boundary, not
+    // just within the nested reader or cooperative peak scanner.
+    const peaks=await readWaveform(source,{...limits,...(signal?{signal}:{})});
+    signal?.throwIfAborted();
+    return peaks;
+  }catch(error){
+    signal?.throwIfAborted();throw error;
   }finally{
-    clearTimeout(timer);
-    events?.removeEventListener('abort',forward);
+    if(timer!==undefined)clearTimeout(timer);
+    if(forward)events?.removeEventListener('abort',forward);
   }
 }
 
@@ -411,10 +422,6 @@ async function readWaveform(source,options) {
     signal?.throwIfAborted();
     if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
     return await readDecodedPeaks(audio,bins,signal);
-  } catch(error) {
-    // At the public async boundary, cancellation has the same precedence
-    // for fetch, Blob reads and decode as it has for pending stream reads.
-    signal?.throwIfAborted();throw error;
   } finally {if(ownsSlot)releaseAnalysis();}
 }
 

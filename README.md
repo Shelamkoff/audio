@@ -214,3 +214,5 @@ Release readiness is reported by the `Full audio quality gate` aggregate job, wh
 After a Linux WebKit view failure, `test/browser/diagnose_native_document.py` compares native metadata/seek for identical WAV bytes across document initialization and HTTP/1.0 vs HTTP/1.1, recording the served range requests. It is an independent diagnostic, not a bypass of required tests.
 
 The CI workflow runs required browser integration checks before the optional failure-triggered native diagnostic probes. Probes have individual time limits and cannot waive an earlier failure. Superseded automatic branch/PR runs on the same ref are canceled to preserve runner capacity; explicitly dispatched diagnostic runs and distinct release tags are not canceled by a new branch push. Only a complete successful run for the exact release revision counts as acceptance.
+
+Cancellation is reconciled at the public waveform promise's final settlement boundary, including the microtask interval after scanning completes. An aborted request returns its authoritative cancellation reason rather than stale peaks or a superseded native failure.

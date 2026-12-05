@@ -215,3 +215,7 @@ The Linux WebKit failure diagnostics also compare identical 2- and 10-second PCM
 ## Successful play settlement at native completion
 
 A fulfilled native play promise for the current request must not be reported as aborted merely because a very short recording has already reached its native paused/ended state. Resolve the request and consume the same natural-completion transition used by the ended event. An actual native MediaError, rejected native play promise, or explicitly superseded request retains priority. The confirmed-empty repeat guard and duplicate ended-event protection remain in force. Deterministic tests exercise event ordering; this is not a claim that the separate Linux WebKit duration regression has been fixed. The native play and ended algorithms are described in the [HTML standard](https://html.spec.whatwg.org/multipage/media.html#playing-the-media-resource).
+
+## Public waveform settlement boundary
+
+The final public loader continuation checks the effective abort signal after the nested reader and peak scanner settle, for both fulfillment and rejection. This prevents a cancellation queued between inner and outer promise settlement from returning stale peaks or masking the authoritative cancellation reason. The same check applies when deadlines are explicitly disabled. No extra cancellation check is necessary in the inner reader's exception boundary; admission cleanup stays in its finally block. Cancellation after the public promise settles is not retroactive.

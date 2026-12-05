@@ -467,3 +467,38 @@ test('exclusive waveform ownership is released before provider abort reentrancy 
     assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),{name:'InvalidStateError'});
   }finally{player.subscribe=baseSubscribe;pending.resolve(null);old();replacement();player.destroy();}
 });
+
+test('cancellation wins at the public waveform settlement boundary after a successful or failed scan',async()=>{
+  const previousDecoder=globalThis.OfflineAudioContext;
+  try{
+    for(const timeoutMs of [null,1000])for(const delay of [1,2])for(const failure of [false,true]){
+      const controller=new AbortController(),reason=Error('canceled at public settlement'),nativeError=Error('native scan failed');
+      globalThis.OfflineAudioContext=class{
+        decodeAudioData(){
+          return Promise.resolve({duration:1,length:3,numberOfChannels:1,getChannelData(){
+            // The first task can run before the inner reader settles, the
+            // second between its settlement and the public continuation.
+            const abort=()=>controller.abort(reason);
+            if(delay===1)queueMicrotask(abort);else queueMicrotask(()=>queueMicrotask(abort));
+            if(failure)throw nativeError;
+            return Float32Array.of(.25,.5,.75);
+          }});
+        }
+      };
+      await assert.rejects(loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal,timeoutMs}),error=>error===reason,
+        'cancellation must win, timeout='+timeoutMs+', delay='+delay+', failure='+failure);
+      assert.equal(controller.signal.aborted,true);
+    }
+    const nativeError=Error('uncanceled native scan failure');
+    globalThis.OfflineAudioContext=class{
+      decodeAudioData(){return Promise.resolve({duration:1,length:1,numberOfChannels:1,getChannelData(){throw nativeError;}});}
+    };
+    for(const timeoutMs of [null,1000])await assert.rejects(loadAudioWaveform(new Blob(['encoded']),{timeoutMs}),error=>error===nativeError);
+    globalThis.OfflineAudioContext=class{
+      decodeAudioData(){return Promise.resolve({duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)});}
+    };
+    for(const timeoutMs of [null,1000])assert.deepEqual(await loadAudioWaveform(new Blob(['encoded']),{timeoutMs}),[.5]);
+  }finally{
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
+  }
+});
