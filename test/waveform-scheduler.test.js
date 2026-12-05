@@ -153,15 +153,24 @@ test('failure and abort before native decode release their analysis slots',async
 });
 
 test('a queued request aborted immediately after being granted never reads its source',async t=>{
+  const originalAny=AbortSignal.any;AbortSignal.any=undefined;
+  t.after(()=>{AbortSignal.any=originalAny;});
   const f=fixture(t);
   const a=f.request('a'),b=f.request('b');
   await until(()=>f.native.length>=2,'two active native decoders');
   const c=f.request('c'),d=f.request('d');
+  // Admission removes the waiting listener just before resolving the queued
+  // promise. Schedule abort at that exact boundary, independent of how many
+  // microtasks decode and cooperative peak scanning take.
+  const signal=c.controller.signal,remove=signal.removeEventListener.bind(signal);
+  let granted=false;
+  signal.removeEventListener=(type,listener,options)=>{
+    remove(type,listener,options);
+    if(type==='abort'&&!granted){granted=true;queueMicrotask(()=>c.controller.abort());}
+  };
   f.native[0].settle();
-  // Native settlement grants c in a microtask; this abort runs before its
-  // awaited admission continuation starts reading.
-  queueMicrotask(()=>c.controller.abort());
   await until(()=>f.native.length>=3,'the next viable request takes the released slot');
+  assert.ok(granted,'admission boundary observed');
   assert.equal(c.outcome?.error?.name,'AbortError');
   assert.deepEqual(f.fetched,['a','b','d']);
   f.native[1].settle();f.native[2].settle();
