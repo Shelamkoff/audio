@@ -58,3 +58,5 @@ and evidence for each entry. Do not mark an unexecuted check as passed.
 
 Physical device, assistive-technology, and upstream Linux WebKit acceptance
 remain open until evidence for the actual release revision is recorded.
+
+Automatic checks superseded by newer commits may be canceled; a canceled, skipped, pending, or superseded run is not acceptance. Use the complete passing gate for the actual release revision. Failure-triggered native diagnostics run after required integration checks so a slow upstream probe cannot consume the time needed by the primary assertions.
