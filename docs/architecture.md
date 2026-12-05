@@ -207,3 +207,7 @@ After native decode succeeds, admission remains owned until peak scanning comple
 ## Exclusive waveform provider ownership
 
 A controller permits at most one active waveform binding. Duplicate binding attempts fail with InvalidStateError without starting work. Ownership is weakly tracked, released on disposal or failed setup, and removed before abort dispatch so a provider's abort listener can synchronously install a replacement. Stale disposal handles cannot release another binding.
+
+## Independent document bootstrap probe
+
+The Linux WebKit failure diagnostics also compare identical 2- and 10-second PCM WAV bytes using about:blank with a Blob, a normally navigated fixture document, a document rewritten by Playwright set_content, and ordinary DOM insertion. HTTP and Blob transport are compared within the same document modes, and the HTTP case is repeated with HTTP/1.1 instead of HTTP/1.0. The probe records native metadata, playback, seek and served HTTP ranges without importing the library or replacing native media properties. It runs only after a required view test fails and cannot change that result. The purpose is to distinguish document initialization or transport effects from media engine behavior, not to choose passing fixtures after a failure.

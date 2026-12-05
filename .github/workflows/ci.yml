@@ -137,6 +137,9 @@ jobs:
           # required. Use browser/GStreamer logs to verify the override was
           # honored by the bundled WebKit revision before interpreting it.
           python test/browser/diagnose_native_reload.py
+      - name: Diagnose native document bootstrap and HTTP protocol on Linux WebKit
+        if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' && runner.os == 'Linux' }}
+        run: $AUDIO_DISPLAY_WRAPPER python test/browser/diagnose_native_document.py
       - name: Diagnose native format and preload differences on Linux WebKit
         if: ${{ !cancelled() && steps.view_test.outcome == 'failure' && matrix.browser == 'webkit' && runner.os == 'Linux' }}
         run: $AUDIO_DISPLAY_WRAPPER python test/browser/diagnose_native_formats.py
