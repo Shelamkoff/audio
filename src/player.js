@@ -581,7 +581,10 @@ export class AudioPlayer {
       this.#emit();return;
     }
     if (type === 'ended' && media.ended && media.paused && this.#intent) {
-      const next=this.#order.afterEnd(this.#selected,this.#repeat);
+      // A confirmed empty recording cannot make progress in repeat mode.
+      // Stop rather than repeatedly starting an empty source or playlist.
+      // A contradictory native zero duration is unknown, not empty.
+      const next=effectiveDuration(media)===0&&this.#repeat!=='off'?null:this.#order.afterEnd(this.#selected,this.#repeat);
       this.#cancel(); this.#status='ended';
       if (next !== null) {
         // Native play() rewinds an ended, fully seekable finite resource.

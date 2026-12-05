@@ -1188,3 +1188,29 @@ test('native volume rejection preserves the effective setting even when the sett
     assert.equal(player.state.volume,.75);
   }finally{player.destroy();}
 });
+
+test('confirmed zero-duration completion stops automatic repeat but permits explicit navigation',async()=>{
+  for(const [ids,repeat] of [[['a'],'one'],[['a'],'all'],[['a','b'],'all'],[['a','b'],'one']]){
+    const {player,media}=setup(list(...ids),{repeat});
+    media.ready(0,ranges());await start(player,media);
+    const loads=media.loads,plays=media.plays.length;
+    media.end();media.fire('ended');
+    assert.equal(player.state.status,'ended');
+    assert.equal(player.state.playPending,false);
+    assert.equal(player.state.currentTrack.id,'a');
+    assert.equal(media.loads,loads);assert.equal(media.plays.length,plays);
+    assert.equal(await player.next(),ids.length>1);
+    player.destroy();
+  }
+});
+test('zero-duration completion without repeat can advance and contradictory zero is not empty',async()=>{
+  const {player,media}=setup(list('a','b'));
+  media.ready(0,ranges());await start(player,media);
+  media.end();assert.equal(player.state.currentTrack.id,'b');
+  media.plays.at(-1).resolve();await flush();
+  player.setRepeat('one');media.ready(0,ranges([0,5]));media.currentTime=5;
+  const plays=media.plays.length;
+  media.end();assert.equal(media.plays.length,plays+1);
+  media.plays.at(-1).resolve();await flush();
+  assert.equal(player.state.status,'playing');player.destroy();
+});

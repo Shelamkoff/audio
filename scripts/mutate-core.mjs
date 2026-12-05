@@ -65,6 +65,7 @@ const mutants=[
   ['player.js','finish a scrub after native loss of seekability','if(media.error||available.length===0)return;',''],
   ['player.js','discard original playback intent on navigation during scrub','const resume = !media.error && (this.#scrub?.resume ?? this.#intent); this.#load(id);','const resume = !media.error && this.#intent; this.#load(id);'],
   ['player.js','reassign an unchanged resolved media URL','else if(media.src!==url) media.src = url;','else media.src = url;'],
+  ['player.js','restart a confirmed empty recording in repeat mode',"const next=effectiveDuration(media)===0&&this.#repeat!=='off'?null:this.#order.afterEnd(this.#selected,this.#repeat);","const next=this.#order.afterEnd(this.#selected,this.#repeat);"],
   ['player.js','reload a fully seekable repeated recording','if (!reuse) this.#load(next);','this.#load(next);'],
   ['playback-order.js','lose selected leader when replacing shuffle','next.unshift(selected);','next.push(selected);'],
   ['playback-order.js','wrap manual navigation when repeat is off',"if (repeat !== 'all') return null;",""],
