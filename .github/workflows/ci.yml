@@ -36,6 +36,8 @@ jobs:
       - run: npm test
       - run: npm run test:coverage
         if: matrix.node == '22.x'
+      - run: npm run test:oracle
+        if: matrix.node == '22.x'
       - run: npm run test:mutation
         if: matrix.node == '22.x'
       - run: node --expose-gc scripts/check-core-lifetime.mjs

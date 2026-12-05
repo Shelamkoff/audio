@@ -160,6 +160,7 @@ Run the following quality gates using Node.js 22.x (the version family used for 
 
 ```sh
 npm run test:coverage
+npm run test:oracle
 npm run test:mutation
 node --expose-gc scripts/check-core-lifetime.mjs
 node --expose-gc scripts/check-decode-lifetime.mjs
@@ -218,3 +219,5 @@ The CI workflow runs required browser integration checks before the optional fai
 Cancellation is reconciled at the public waveform promise's final settlement boundary, including the microtask interval after scanning completes. An aborted request returns its authoritative cancellation reason rather than stale peaks or a superseded native failure.
 
 The waveform loader reads only its documented option fields, including inherited and nonenumerable properties, once per request. Unrelated getters are not evaluated. This ensures supplied analysis modes and resource limits are not accidentally replaced by defaults when options come from a class instance or property descriptor.
+
+The dependency-free `npm run test:oracle` gate uses a fixed random seed, independent frame-major PCM peak computation, generated integer/float WAV fixtures, deliberately invalid headers and truncations, cooperative decoded-buffer boundaries, and a linear traversal oracle over randomized playlist edits. The script runs separately from mutation testing so the expensive numerical comparisons are not repeated for each mutant. Native decoding is controlled by a test double; the browser matrix remains required for actual media behavior.
