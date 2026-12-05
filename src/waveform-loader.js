@@ -2,7 +2,7 @@ import { createWaveformPeaks, normalizeWaveform } from './waveform.js';
 import { resolveMediaUrl } from './playlist.js';
 import { publishWaveform } from './player.js';
 
-/** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal,timeoutMs?:number|null}} WaveformLoadOptions */
+/** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal,timeoutMs?:number|null,mode?:'native'|'pcm-wav'}} WaveformLoadOptions */
 
 // A module instance shares a bounded FIFO across all built-in analyses.
 // Acquire before reading encoded bytes. A canceled native Blob read or
@@ -10,6 +10,8 @@ import { publishWaveform } from './player.js';
 const activeLimit=2,waitingLimit=64;
 // Bound consecutive microtask-only reads, including empty chunks.
 const streamReadBatch=512;
+const analysisSampleBatch=262_144;
+const maxWavChunks=4096;
 let activeAnalyses=0;
 /** @type {Set<()=>void>} */
 const waitingAnalyses=new Set();
@@ -200,8 +202,95 @@ async function readUrl(url, maxBytes, signal) {
   return length===buffer.byteLength?buffer.buffer:buffer.slice(0,length).buffer;
 }
 
+
+/** @param {string} message */
+function invalidWav(message){return new DOMException(message,'EncodingError');}
+
 /**
- * Opt-in whole-file analysis using an offline decoder at 16 kHz. URL requests
+ * Strict little-endian RIFF/WAVE subset. No compressed or extensible format
+ * is sent to a native decoder, even when it uses a misleading file suffix.
+ * @param {DataView} view
+ */
+function wavLayout(view) {
+  const size=view.byteLength;
+  if(size<12||view.getUint32(0)!==0x52494646||view.getUint32(8)!==0x57415645||
+    view.getUint32(4,true)!==size-8)throw invalidWav('Invalid RIFF/WAVE container');
+  /** @type {{format:number,channels:number,rate:number,width:number,align:number}|null} */ let layout=null;
+  let dataOffset=-1,dataSize=0,chunks=0;
+  for(let offset=12;offset<size;){
+    if(++chunks>maxWavChunks||size-offset<8)throw invalidWav('Invalid or excessively fragmented WAVE chunks');
+    const tag=view.getUint32(offset),length=view.getUint32(offset+4,true);
+    const start=offset+8,next=start+length+(length%2);
+    if(next>size)throw invalidWav('Truncated WAVE chunk');
+    if(tag===0x666d7420){
+      if(layout!==null||(length!==16&&length!==18)||(length===18&&view.getUint16(start+16,true)!==0))
+        throw invalidWav('Unsupported or duplicate WAVE format chunk');
+      const format=view.getUint16(start,true),channels=view.getUint16(start+2,true);
+      const rate=view.getUint32(start+4,true),byteRate=view.getUint32(start+8,true);
+      const align=view.getUint16(start+12,true),bits=view.getUint16(start+14,true);
+      const width=bits/8;
+      if(!((format===1&&[8,16,24,32].includes(bits))||(format===3&&bits===32)))
+        throw invalidWav('Expected uncompressed integer PCM or 32-bit floating-point WAVE');
+      if(!channels||!rate||align!==channels*width||byteRate!==rate*align)
+        throw invalidWav('Invalid WAVE channel or sample layout');
+      layout={format,channels,rate,width,align};
+    }else if(tag===0x64617461){
+      if(dataOffset!==-1)throw invalidWav('Duplicate WAVE data chunk');
+      dataOffset=start;dataSize=length;
+    }
+    offset=next;
+  }
+  if(!layout||dataOffset===-1||!dataSize||dataSize%layout.align!==0)
+    throw invalidWav('Missing or incomplete WAVE samples');
+  return {...layout,dataOffset,frames:dataSize/layout.align};
+}
+
+/** @param {DataView} view @param {number} offset @param {number} format @param {number} width */
+function wavSample(view,offset,format,width){
+  if(format===3)return view.getFloat32(offset,true);
+  if(width===1)return (view.getUint8(offset)-128)/128;
+  if(width===2)return view.getInt16(offset,true)/32768;
+  if(width===3){
+    const value=view.getUint8(offset)|(view.getUint8(offset+1)<<8)|(view.getUint8(offset+2)<<16);
+    return ((value<<8)>>8)/8388608;
+  }
+  return view.getInt32(offset,true)/2147483648;
+}
+
+/**
+ * Direct peak scan: no native decoder, resampling, or full PCM allocation.
+ * Every bound is validated before scanning the encoded PCM.
+ * @param {ArrayBuffer} bytes @param {number} bins @param {number} maxDuration
+ * @param {number} maxSamples @param {AbortSignal|undefined} signal
+ * @returns {Promise<readonly number[]>}
+ */
+async function readPcmWaveform(bytes,bins,maxDuration,maxSamples,signal){
+  const view=new DataView(bytes);
+  const {format,channels,rate,width,align,dataOffset,frames}=wavLayout(view);
+  if(frames/rate>maxDuration||frames*channels>maxSamples)throw new RangeError('PCM audio exceeds the analysis limit');
+  const count=Math.min(bins,frames),peaks=[];
+  let budget=analysisSampleBatch;
+  for(let bin=0;bin<count;bin++){
+    const start=dataOffset+Math.floor(bin*frames/count)*align,end=dataOffset+Math.floor((bin+1)*frames/count)*align;
+    let peak=0;
+    for(let offset=start;offset<end;offset+=width){
+      const sample=wavSample(view,offset,format,width);
+      if(!Number.isFinite(sample))throw invalidWav('Nonfinite WAVE sample');
+      peak=Math.max(peak,Math.abs(sample));
+      if(--budget===0){
+        budget=analysisSampleBatch;
+        await yieldReadTask(signal);
+        signal?.throwIfAborted();
+      }
+    }
+    peaks.push(Math.min(1,peak));
+  }
+  return Object.freeze(peaks);
+}
+
+/**
+ * Opt-in whole-file analysis using an offline decoder at 16 kHz (default)
+ * or a bounded direct uncompressed PCM WAVE scan. URL requests
  * require CORS permission and use same-origin credentials. Encoded byte limits
  * apply before decoding; duration/sample limits apply AFTER native decoding.
  * Aborting rejects promptly but cannot interrupt a running native decode.
@@ -233,7 +322,8 @@ export async function loadAudioWaveform(source, options = {}) {
 
 /** @param {Blob|string} source @param {WaveformLoadOptions} options */
 async function readWaveform(source,options) {
-  const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,signal} = options;
+  const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,signal,mode='native'} = options;
+  if(mode!=='native'&&mode!=='pcm-wav')throw new TypeError('Invalid waveform analysis mode');
   positiveInteger(bins,'bins'); if (bins>512) throw new TypeError('Expected 1–512 waveform bins');
   positiveInteger(maxBytes,'maxBytes'); positiveInteger(maxSamples,'maxSamples');
   if (typeof maxDuration!=='number' || !Number.isFinite(maxDuration) || maxDuration<=0) throw new TypeError('Invalid maxDuration');
@@ -249,7 +339,7 @@ async function readWaveform(source,options) {
     } catch { throw new TypeError('Expected an audio Blob or URL'); }
     if(size>maxBytes)throw new RangeError('Audio file exceeds the encoded byte limit');
   }
-  if (typeof OfflineAudioContext==='undefined') throw new DOMException('Offline audio decoding is unavailable','NotSupportedError');
+  if (mode==='native'&&typeof OfflineAudioContext==='undefined') throw new DOMException('Offline audio decoding is unavailable','NotSupportedError');
   const url = typeof source==='string' ? resolveMediaUrl(source,typeof document==='undefined'?undefined:document.baseURI) : null;
   let ownsSlot=false;
   try {
@@ -273,6 +363,7 @@ async function readWaveform(source,options) {
     signal?.throwIfAborted();
     if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
     if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
+    if(mode==='pcm-wav')return await readPcmWaveform(bytes,bins,maxDuration,maxSamples,signal);
     const decoder = new OfflineAudioContext(1,1,16000);
     const native=decoder.decodeAudioData(bytes);
     releaseAfterNative(native);

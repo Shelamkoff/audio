@@ -195,3 +195,7 @@ A native ended event with confirmed zero effective duration terminates automatic
 ## Cooperative analysis deadline
 
 Waveform requests default to a 60,000 ms deadline covering admission and asynchronous operations. A positive integer timeoutMs up to 2,147,483,647 overrides it; null opts out. Deadline cancellation uses a private signal, forwards the caller abort reason, ignores synthetic abort events, and detaches the timer and forwarding listener on every completion path. TimeoutError is not a playback error. Never reclaim a slot while native Blob reading or decoding is still pending. Timer delivery is cooperative and can be delayed by browser scheduling; this is not a hard CPU or native-memory limit.
+
+## Bounded uncompressed PCM analysis
+
+Opt-in mode pcm-wav validates little-endian RIFF/WAVE container size, chunk bounds/padding, at most 4,096 chunks, unique fmt/data chunks, standard integer PCM (8/16/24/32-bit) or 32-bit IEEE float format, channel/sample layout, duration and total sample count before scanning. The strict mode never invokes a native decoder or allocates an AudioBuffer. It scans original interleaved samples directly into the requested equal-duration peak bins and yields cooperatively every 262,144 samples while retaining its analysis slot until completion. The native default is unchanged and remains appropriate only for sources whose decoding cost is trusted; use server-side waveform metadata for untrusted compressed formats.
