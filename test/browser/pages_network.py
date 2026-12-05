@@ -116,6 +116,10 @@ try:
             page.evaluate('httpPlayer.destroy()')
             page.goto(base + '/demo/')
             page.wait_for_function("document.querySelector('#compact [data-timeline=waveform]')")
+            page.evaluate("""()=>{window.demoDecoderCalls=0;window.OfflineAudioContext=class{constructor(){demoDecoderCalls++;throw Error('Local waveform must use strict PCM');}};}""")
+            page.locator('#files').set_input_files({'name':'local.wav','mimeType':'audio/wav','buffer':encoded})
+            page.wait_for_function("document.querySelector('#compact .audio-player__title').textContent==='local.wav' && document.querySelectorAll('#compact .audio-player__waveform > svg rect').length===80 && document.querySelector('#compact [data-timeline=waveform]')")
+            assert page.evaluate('demoDecoderCalls===0')
             assert not errors, errors
             print('PASS: Pages root and /demo/, real HTTP playback/seek, same-origin analysis and CORS')
         finally:

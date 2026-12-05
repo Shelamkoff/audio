@@ -160,10 +160,12 @@ with sync_playwright() as playwright:
     with wave.open(fixture,'wb') as audio:
         audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(16000)
         audio.writeframes((8192).to_bytes(2,'little',signed=True)*16000)
+    page.evaluate("""()=>{window.demoDecoderCalls=0;window.OfflineAudioContext=class{constructor(){demoDecoderCalls++;throw Error('Local-file waveform must not invoke native decoder');}};}""")
     page.locator('#files').set_input_files({'name':'voice.wav','mimeType':'audio/wav','buffer':fixture.getvalue()})
     page.wait_for_function("player.state.currentTrack.title==='voice.wav' && player.state.currentTrack.waveform?.length===96 && player.state.status==='ready'")
     assert compact.locator('.audio-player__waveform:visible').count()==1
     assert page.evaluate('player.state.currentTrack.waveform.every(v=>Math.abs(v-.25)<.001)')
+    assert page.evaluate('demoDecoderCalls===0')
     # Missing peaks never produce decorative fake bars; the native slider remains.
     page.evaluate("unbindWaveforms();player.setPlaylist(player.state.playlist.withUpdatedTrack({id:player.state.currentTrack.id,src:player.state.currentTrack.src,title:'No peaks'}))")
     assert compact.locator('.audio-player__waveform:visible').count() == 0

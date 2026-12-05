@@ -23,7 +23,7 @@
     <section class="demo-files">
       <h2>Local audio</h2>
       <label class="file-label">Replace the playlist <input id="files" type="file" accept="audio/*" multiple></label>
-      <p>Demo tracks use generated audio with measured PCM peaks. Local files are analyzed on demand. If analysis is unavailable or exceeds its limits, playback continues with a normal seek bar.</p>
+      <p>Demo tracks use generated audio with measured PCM peaks. Uncompressed PCM WAV files are analyzed on demand with bounded direct scanning. Other playable formats, or files outside analysis limits, use a normal seek bar.</p>
       <p id="message" role="status"></p>
     </section>
   </main>

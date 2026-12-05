@@ -24,7 +24,10 @@ let urls=tracks.map(track=>track.src);
 let generation=0;
 const player=createAudioPlayer({playlist:new Playlist(tracks)});
 const unbindWaveforms=bindAudioWaveforms(player,{
-  load:(_track,signal,source)=>loadAudioWaveform(source,{signal})
+  // Do not send arbitrary user-selected compressed files through an extra
+  // native decoder solely for visualization. Strict PCM is analyzed directly;
+  // every other playable format retains the ordinary seek bar.
+  load:(_track,signal,source)=>loadAudioWaveform(source,{signal,mode:'pcm-wav'})
 });
 const views=[
   mountAudioPlayer(document.querySelector('#compact'),player,{layout:'compact'}),

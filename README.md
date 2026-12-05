@@ -95,7 +95,7 @@ unbind(); // Also disposed automatically when player.destroy() is called.
 
 The optional binding starts work only for the selected track without peaks. It aborts stale jobs, ignores late results, preserves newer track metadata and playback position, and does not retry failures while the same source remains selected. A provider can return null to skip analysis. Existing peaks always take precedence. Errors never stop playback, and the seek bar remains usable. A custom provider may use its own authorized fetch or precomputed peaks. `state.currentSource` is the requested absolute media URL selected by the controller (or null); it is not the final URL after redirects. A provider receives that URL as its third argument, while the track retains its original `src`. Use the third argument for URL analysis. Existing two-argument providers remain valid. Publication does not re-resolve media URLs or restart playback. Explicit playlist replacement revalidates the resolution base, cancels analysis of a superseded resource, and discards automatically generated peaks reused for a different URL. Fresh host-provided waveform arrays remain authoritative. If the bytes behind an unchanged URL change, the host must invalidate any cached waveform.
 
-The demo opts into analysis for local files. The core does not automatically download complete audio files.
+The demo analyzes local files only via `mode: 'pcm-wav'`, avoiding a second native decoder for arbitrary user-selected compressed media. Unsupported or oversized analysis inputs retain the ordinary seek bar when native playback is available. This is a bound on waveform analysis, not a guarantee about the browser's playback decoder. The core does not automatically download complete audio files.
 
 ### Theming
 
