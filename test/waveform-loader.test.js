@@ -436,7 +436,7 @@ test('only one live waveform binding per player, and disposal releases exclusive
     await tick();
     assert.equal(starts,1);assert.deepEqual(other.state.currentTrack.waveform,[.25]);
     off();off();assert.equal(aborts,1);
-    replacement=bindAudioWaveforms(player,{load:()=>[.75]});
+    assert.doesNotThrow(()=>{replacement=bindAudioWaveforms(player,{load:()=>[.75]});},'disposal must allow rebind');
     // A stale disposal handle cannot release a newer binding.
     off();assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),{name:'InvalidStateError'});
     first.resolve([.1]);await tick();
@@ -447,21 +447,22 @@ test('only one live waveform binding per player, and disposal releases exclusive
 });
 
 test('exclusive waveform ownership is released before provider abort reentrancy and failed subscription',async()=>{
-  const {player}=setup();let replacement=()=>{},old=()=>{},attempts=0;
+  const {player}=setup();let replacement=()=>{},old=()=>{},attempts=0,rebindError;
   const pending=defer(),baseSubscribe=player.subscribe.bind(player);
   try{
     player.subscribe=()=>{throw Error('subscription failed');};
     assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),/subscription failed/);
     player.subscribe=baseSubscribe;
-    old=bindAudioWaveforms(player,{load:(_track,signal)=>{
+    assert.doesNotThrow(()=>{old=bindAudioWaveforms(player,{load:(_track,signal)=>{
       attempts++;
       signal.addEventListener('abort',()=>{
-        replacement=bindAudioWaveforms(player,{load:()=>[.6]});
+        try{replacement=bindAudioWaveforms(player,{load:()=>[.6]});}catch(error){rebindError=error;}
       },{once:true});
       return pending.promise;
-    }});
+    }});},'failed subscription must release ownership');
     await tick();assert.equal(attempts,1);
     old();await tick();
+    assert.equal(rebindError,undefined);
     assert.deepEqual(player.state.currentTrack.waveform,[.6]);
     assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),{name:'InvalidStateError'});
   }finally{player.subscribe=baseSubscribe;pending.resolve(null);old();replacement();player.destroy();}
