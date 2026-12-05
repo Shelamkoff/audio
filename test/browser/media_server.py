@@ -6,11 +6,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 
-@contextmanager
 def serve_wav(encoded):
     """Serve the exact supplied WAV bytes without a dependency on external media."""
+    return serve_audio(encoded, 'audio/wav', ('/voice.wav', '/second.wav'))
+
+
+@contextmanager
+def serve_audio(encoded, content_type, paths):
+    """Serve a generated audio fixture with HTTP byte ranges and its correct MIME type."""
     if not isinstance(encoded, bytes) or not encoded:
-        raise ValueError('Expected non-empty WAV bytes')
+        raise ValueError('Expected non-empty audio bytes')
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -33,7 +38,7 @@ def serve_wav(encoded):
                 if send_body:
                     self.wfile.write(body)
                 return
-            if path not in ('/voice.wav', '/second.wav'):
+            if path not in paths:
                 self.send_error(404)
                 return
 
@@ -59,7 +64,7 @@ def serve_wav(encoded):
                     self.end_headers()
                     return
             self.send_response(206 if requested is not None else 200)
-            self.send_header('Content-Type', 'audio/wav')
+            self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(end - start + 1))
             self.send_header('Accept-Ranges', 'bytes')
             if requested is not None:

@@ -161,6 +161,20 @@ jobs:
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/waveform.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
+      - name: Ensure FFmpeg is available for generated audio format fixtures
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            if [ "$RUNNER_OS" = Linux ]; then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends ffmpeg
+            else
+              brew install ffmpeg
+            fi
+          fi
+          ffmpeg -version
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/formats.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/loader.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/pages_network.py
