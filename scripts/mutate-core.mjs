@@ -87,6 +87,8 @@ const mutants=[
   ['waveform.js','accept changed waveform lengths',"if (values.length !== length) throw new TypeError('Waveform length changed during normalization');",""],
   ['waveform-loader.js','let earlier host abort listeners block internal cancellation',
     "return signal&&typeof AbortSignal.any==='function'?AbortSignal.any([signal]):signal;",'return signal;'],
+  ['waveform-loader.js','disable the default waveform deadline','const {timeoutMs=60_000,signal:caller,...limits}=options;','const {timeoutMs=null,signal:caller,...limits}=options;'],
+  ['waveform-loader.js','retain deadline timer after completion','clearTimeout(timer);\n    events?.removeEventListener(\'abort\',forward);','events?.removeEventListener(\'abort\',forward);'],
   ['waveform-loader.js','start more than two native analyses','if(activeAnalyses<activeLimit && waitingAnalyses.size===0){','if(true){'],
   ['waveform-loader.js','do not limit the waiting analysis queue','if(waitingAnalyses.size>=waitingLimit)throw','if(false)throw'],
   ['waveform-loader.js','retain canceled waiters in the admission queue','waitingAnalyses.delete(grant);',''],

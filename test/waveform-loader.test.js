@@ -320,3 +320,87 @@ async function verifyAbortDelivery(legacy){
 }
 test('legacy signal observation ignores synthetic abort without consuming the actual listener',()=>verifyAbortDelivery(true));
 test('native signal dependencies cancel fetch, Blob read and decode despite blocked abort delivery',()=>verifyAbortDelivery(false));
+
+test('waveform deadlines cover pending fetch, queue and native decode without releasing a live decoder slot',async()=>{
+  const originalTimeout=globalThis.setTimeout,originalClear=globalThis.clearTimeout;
+  const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
+  const timers=new Map(),jobs=[],fetches=[];
+  let id=0;
+  try{
+    globalThis.setTimeout=(callback,delay)=>{timers.set(++id,{callback,delay});return id;};
+    globalThis.clearTimeout=key=>timers.delete(key);
+    globalThis.OfflineAudioContext=class{
+      decodeAudioData(){const job=defer();jobs.push(job);return job.promise;}
+    };
+    globalThis.fetch=(_url,{signal})=>{const job=defer();fetches.push({...job,signal});return job.promise;};
+    const observe=request=>request.then(value=>({value}),error=>({error}));
+    const expire=key=>timers.get(key).callback();
+    const first=observe(loadAudioWaveform('https://example.test/a.wav'));
+    assert.equal(timers.get(1).delay,60_000);
+    assert.equal(fetches.length,1);
+    expire(1);
+    assert.equal((await first).error.name,'TimeoutError');
+    assert.equal(fetches[0].signal.aborted,true);
+    fetches[0].reject(Error('late network failure'));await tick();
+    assert.equal(timers.size,0);
+
+    const blob=new Blob(['encoded']);
+    const a=observe(loadAudioWaveform(blob,{timeoutMs:100}));
+    const b=observe(loadAudioWaveform(blob,{timeoutMs:200}));
+    const queued=observe(loadAudioWaveform(blob,{timeoutMs:300}));
+    for(let i=0;i<100&&jobs.length<2;i++)await tick();
+    assert.equal(jobs.length,2);
+    expire(4);
+    assert.equal((await queued).error.name,'TimeoutError');
+    expire(2);
+    assert.equal((await a).error.name,'TimeoutError');
+    const next=observe(loadAudioWaveform(blob,{timeoutMs:400}));
+    await tick();assert.equal(jobs.length,2);
+    jobs[0].reject(Error('obsolete decoder'));await tick();
+    for(let i=0;i<100&&jobs.length<3;i++)await tick();
+    assert.equal(jobs.length,3);
+    const audio={duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)};
+    jobs[1].resolve(audio);jobs[2].resolve(audio);
+    assert.deepEqual((await b).value,[.5]);assert.deepEqual((await next).value,[.5]);
+    assert.equal(timers.size,0);
+  }finally{
+    for(const job of [...jobs,...fetches])job.reject(Error('test cleanup'));
+    for(const timer of [...timers.values()])timer.callback();
+    globalThis.setTimeout=originalTimeout;globalThis.clearTimeout=originalClear;
+    globalThis.fetch=previousFetch;
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
+    await tick();
+  }
+});
+
+test('deadline validation, caller abort reason and explicit opt-out',async()=>{
+  const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
+  const originalTimeout=globalThis.setTimeout,originalClear=globalThis.clearTimeout;
+  const timers=new Map();let id=0,signal;
+  const operation=defer(),second=defer(),caller=new AbortController(),reason=Error('caller cancellation');
+  try{
+    for(const timeoutMs of [0,-1,1.5,NaN,Infinity,2_147_483_648,'60'])await assert.rejects(loadAudioWaveform('https://example.test/a.wav',{timeoutMs}),TypeError);
+    globalThis.setTimeout=(callback,delay)=>{timers.set(++id,{callback,delay});return id;};
+    globalThis.clearTimeout=key=>timers.delete(key);
+    globalThis.OfflineAudioContext=class{};
+    globalThis.fetch=(_url,options)=>{signal=options.signal;return operation.promise;};
+    const first=loadAudioWaveform('https://example.test/a.wav',{timeoutMs:250,signal:caller.signal});
+    const rejected=assert.rejects(first,error=>error===reason);
+    assert.equal(timers.get(1).delay,250);
+    caller.signal.dispatchEvent(new Event('abort'));assert.equal(signal.aborted,false);
+    caller.abort(reason);await rejected;
+    assert.equal(signal.reason,reason);assert.equal(timers.size,0);
+    operation.reject(Error('late failure'));await tick();
+    const optOut=new AbortController();
+    globalThis.fetch=(_url,options)=>{assert.equal(options.signal,optOut.signal);return second.promise;};
+    const pending=loadAudioWaveform('https://example.test/a.wav',{timeoutMs:null,signal:optOut.signal});
+    const canceled=assert.rejects(pending,{name:'AbortError'});
+    assert.equal(timers.size,0);optOut.abort();await canceled;
+    second.reject(Error('late failure'));await tick();
+  }finally{
+    caller.abort();operation.reject(Error('test cleanup'));second.reject(Error('test cleanup'));
+    for(const timer of timers.values())timer.callback();
+    globalThis.setTimeout=originalTimeout;globalThis.clearTimeout=originalClear;globalThis.fetch=previousFetch;
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
+  }
+});

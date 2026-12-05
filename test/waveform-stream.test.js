@@ -134,7 +134,7 @@ test('aborting before fetch headers arrive settles promptly and discards the lat
     assert.equal(options.credentials,'same-origin');
     return native;
   },()=>decoded++);
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal,timeoutMs:null});
   const observed=pending.then(()=>({resolved:true}),error=>({error}));
   abort.abort(reason);
   let timer;
@@ -353,7 +353,7 @@ test('canceling a delayed stream task yield removes its timer and releases the r
     // Model a throttled browser timer without depending on wall-clock time.
     globalThis.setTimeout=callback=>{timers.set(++timerId,callback);return timerId;};
     globalThis.clearTimeout=id=>{timers.delete(id);};
-    const observed=loadAudioWaveform('https://example.test/fragmented.wav',{signal:abort.signal})
+    const observed=loadAudioWaveform('https://example.test/fragmented.wav',{signal:abort.signal,timeoutMs:null})
       .then(value=>({value}),error=>({error}));
     for(let i=0;i<100&&!timers.size;i++)await new Promise(resolve=>setImmediate(resolve));
     assert.equal(timers.size,1);

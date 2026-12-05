@@ -191,3 +191,7 @@ References: https://docs.webkit.org/Ports/WebKitGTK%20and%20WPE%20WebKit/Multime
 ## Empty recording completion
 
 A native ended event with confirmed zero effective duration terminates automatic playback when repeat is enabled, preventing an unbounded restart loop (including a playlist containing only empty recordings). Explicit navigation and replay remain available. With repeat off, bounded automatic traversal remains unchanged. A contradictory zero duration with a positive position or seekable endpoint is still unknown and does not trigger this guard.
+
+## Cooperative analysis deadline
+
+Waveform requests default to a 60,000 ms deadline covering admission and asynchronous operations. A positive integer timeoutMs up to 2,147,483,647 overrides it; null opts out. Deadline cancellation uses a private signal, forwards the caller abort reason, ignores synthetic abort events, and detaches the timer and forwarding listener on every completion path. TimeoutError is not a playback error. Never reclaim a slot while native Blob reading or decoding is still pending. Timer delivery is cooperative and can be delayed by browser scheduling; this is not a hard CPU or native-memory limit.

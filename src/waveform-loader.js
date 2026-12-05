@@ -2,7 +2,7 @@ import { createWaveformPeaks, normalizeWaveform } from './waveform.js';
 import { resolveMediaUrl } from './playlist.js';
 import { publishWaveform } from './player.js';
 
-/** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal}} WaveformLoadOptions */
+/** @typedef {{bins?:number,maxBytes?:number,maxDuration?:number,maxSamples?:number,signal?:AbortSignal,timeoutMs?:number|null}} WaveformLoadOptions */
 
 // A module instance shares a bounded FIFO across all built-in analyses.
 // Acquire before reading encoded bytes. A canceled native Blob read or
@@ -211,6 +211,28 @@ async function readUrl(url, maxBytes, signal) {
  */
 export async function loadAudioWaveform(source, options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Expected waveform options');
+  const {timeoutMs=60_000,signal:caller,...limits}=options;
+  caller?.throwIfAborted();
+  // Null explicitly opts out and retains the caller's original signal.
+  if(timeoutMs===null)return readWaveform(source,{...limits,...(caller?{signal:caller}:{})});
+  positiveInteger(timeoutMs,'timeoutMs');
+  if(timeoutMs>2_147_483_647)throw new TypeError('Invalid timeoutMs');
+  const controller=new AbortController();
+  const events=cancellationEvents(caller);
+  const forward=()=>{if(caller?.aborted)controller.abort(caller.reason);};
+  const timer=setTimeout(()=>controller.abort(new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
+  try{
+    events?.addEventListener('abort',forward);
+    // Keep timeout and caller cancellation private to this operation.
+    return await readWaveform(source,{...limits,signal:controller.signal});
+  }finally{
+    clearTimeout(timer);
+    events?.removeEventListener('abort',forward);
+  }
+}
+
+/** @param {Blob|string} source @param {WaveformLoadOptions} options */
+async function readWaveform(source,options) {
   const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,signal} = options;
   positiveInteger(bins,'bins'); if (bins>512) throw new TypeError('Expected 1–512 waveform bins');
   positiveInteger(maxBytes,'maxBytes'); positiveInteger(maxSamples,'maxSamples');

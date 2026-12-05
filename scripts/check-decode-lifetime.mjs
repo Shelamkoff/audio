@@ -32,7 +32,7 @@ async function verify(stage){
       const controller=new AbortController();
       const payload={data:new Uint8Array(1024)};
       controller.signal.addEventListener('host-event',()=>payload.data);
-      const request=loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal});
+      const request=loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal,timeoutMs:null});
       for(let attempt=0;attempt<100&&jobs.length<expected;attempt++)await tick();
       assert.equal(jobs.length,expected,'expected active native '+stage);
       const rejected=assert.rejects(request,{name:'AbortError'});
