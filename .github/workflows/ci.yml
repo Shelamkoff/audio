@@ -3,6 +3,7 @@ name: Audio library checks
 on:
   push:
     branches: [master]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -183,3 +184,37 @@ jobs:
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/resource_lifetime.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
+
+  quality-gate:
+    name: Full audio quality gate
+    needs: [node, browsers]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every Node and browser matrix job
+        env:
+          NODE_RESULT: ${{ needs.node.result }}
+          BROWSER_RESULT: ${{ needs.browsers.result }}
+        run: |
+          echo "Node matrix: $NODE_RESULT"
+          echo "Browser matrix: $BROWSER_RESULT"
+          if [ "$NODE_RESULT" != success ] || [ "$BROWSER_RESULT" != success ]; then
+            echo "::error::Full audio quality gate requires both complete matrices to succeed"
+            exit 1
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify version tag matches the package
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e 'import {readFileSync} from "node:fs";const {version}=JSON.parse(readFileSync("package.json","utf8"));if(process.env.RELEASE_TAG!=="v"+version)throw Error("Tag must match package version "+version);'
