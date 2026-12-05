@@ -34,7 +34,7 @@ function samples(bits,values,code=1){
   }
   return bytes;
 }
-const pcm=(bytes,options={})=>loadAudioWaveform(new Blob([bytes]),{mode:'pcm-wav',...options});
+const pcm=(bytes,options={})=>loadAudioWaveform(new Blob([bytes]),{mode:'pcm-wav',timeoutMs:null,...options});
 
 test('direct bounded PCM mode supports integer widths, float clipping, channels, padding and bins',async t=>{
   const previous=globalThis.OfflineAudioContext;

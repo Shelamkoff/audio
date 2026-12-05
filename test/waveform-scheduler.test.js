@@ -2,6 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadAudioWaveform } from '../src/index.js';
 
+// These tests isolate the original admission, stream and cancellation
+// machinery. Deadline behavior has separate deterministic timer tests.
+function loadWithoutDeadline(source,options={}){
+  if(!options||typeof options!=='object'||Array.isArray(options))return loadAudioWaveform(source,options);
+  return loadAudioWaveform(source,{timeoutMs:null,...options});
+}
+
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function until(predicate,message){
   for(let i=0;i<100&&!predicate();i++)await tick();
@@ -36,7 +43,7 @@ function fixture(t){
     const controller=new AbortController();
     if(blockAbort)controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
     const entry={id,controller,outcome:null};
-    const observed=loadAudioWaveform(source,{signal:controller.signal})
+    const observed=loadWithoutDeadline(source,{signal:controller.signal})
       .then(value=>{entry.outcome={value};},error=>{entry.outcome={error};});
     entry.observed=observed;requests.push(entry);return entry;
   }

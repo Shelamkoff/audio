@@ -2,6 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadAudioWaveform } from '../src/index.js';
 
+// These tests isolate the original admission, stream and cancellation
+// machinery. Deadline behavior has separate deterministic timer tests.
+function loadWithoutDeadline(source,options={}){
+  if(!options||typeof options!=='object'||Array.isArray(options))return loadAudioWaveform(source,options);
+  return loadAudioWaveform(source,{timeoutMs:null,...options});
+}
+
 function environment(t,fetcher,decode) {
   const previousFetch=globalThis.fetch, previousDecoder=globalThis.OfflineAudioContext;
   t.after(()=>{
@@ -22,7 +29,7 @@ test('aborting a stalled response read cancels the stream and settles promptly',
   const body=new ReadableStream({start(c){controller=c;},pull(){started();return new Promise(()=>{});},cancel(){canceled++;}},{highWaterMark:0});
   environment(t,async()=>new Response(body),()=>assert.fail('aborted input must not decode'));
   const abort=new AbortController();
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const observed=pending.then(()=> 'resolved',error=>error.name);
   await reading;
   assert.equal(body.locked,true,'the loader must own a pending read before abort');
@@ -46,7 +53,7 @@ test('copies every fragmented chunk into the exact-length decoder input',async t
   environment(t,async()=>new Response(body),bytes=>{
     assert.equal(bytes.byteLength,expected.length);assert.equal(Buffer.compare(Buffer.from(bytes),Buffer.from(expected)),0);
   });
-  assert.deepEqual(await loadAudioWaveform('https://example.test/a.wav',{maxBytes:expected.length}),[.5]);
+  assert.deepEqual(await loadWithoutDeadline('https://example.test/a.wav',{maxBytes:expected.length}),[.5]);
   assert.equal(body.locked,false);
 });
 
@@ -67,7 +74,7 @@ test('copies the boundary chunk before yielding to a producer that reuses its bu
     assert.equal(boundary[0],255);
     assert.deepEqual(new Uint8Array(bytes),Uint8Array.from({length:512},(_,i)=>i===511?7:1));
   });
-  assert.deepEqual(await loadAudioWaveform('https://example.test/a.wav'),[.5]);
+  assert.deepEqual(await loadWithoutDeadline('https://example.test/a.wav'),[.5]);
   assert.equal(body.locked,false);
 });
 
@@ -75,7 +82,7 @@ test('stream byte limit is enforced before decoding even after capacity growth',
   let canceled=0,count=0;
   const body=new ReadableStream({pull(c){count++;c.enqueue(new Uint8Array(4096));},cancel(){canceled++;}});
   environment(t,async()=>new Response(body),()=>assert.fail('oversized input must not decode'));
-  await assert.rejects(loadAudioWaveform('https://example.test/a.wav',{maxBytes:10000}),RangeError);
+  await assert.rejects(loadWithoutDeadline('https://example.test/a.wav',{maxBytes:10000}),RangeError);
   assert.equal(canceled,1);assert.equal(body.locked,false);assert.ok(count<=4);
 });
 
@@ -84,7 +91,7 @@ test('partial responses and missing bodies reject before decoding and cancel unu
   const body=new ReadableStream({start(c){c.enqueue(Uint8Array.of(1));c.close();},cancel(){canceled++;}});
   const responses=[new Response(body,{status:206}),new Response(null,{status:200})];
   environment(t,async()=>responses.shift(),()=>assert.fail('incomplete response must not decode'));
-  for(let i=0;i<2;i++)await assert.rejects(loadAudioWaveform('https://example.test/a.wav'),{name:'NetworkError'});
+  for(let i=0;i<2;i++)await assert.rejects(loadWithoutDeadline('https://example.test/a.wav'),{name:'NetworkError'});
   assert.equal(canceled,1);assert.equal(body.locked,false);
 });
 
@@ -92,7 +99,7 @@ test('declared oversize response is canceled before reading or decoding', async 
   let canceled=0;
   const body=new ReadableStream({start(c){c.enqueue(Uint8Array.of(1));c.close();},cancel(){canceled++;}});
   environment(t,async()=>new Response(body,{headers:{'content-length':'10001'}}),()=>assert.fail('oversized response must not decode'));
-  await assert.rejects(loadAudioWaveform('https://example.test/a.wav',{maxBytes:10000}),RangeError);
+  await assert.rejects(loadWithoutDeadline('https://example.test/a.wav',{maxBytes:10000}),RangeError);
   assert.equal(canceled,1);assert.equal(body.locked,false);
 });
 
@@ -101,8 +108,8 @@ test('empty network chunks do not affect exact-length collection and empty files
   const empty=new ReadableStream({start(c){c.close();}});
   const responses=[new Response(body),new Response(empty)];let decoded=0;
   environment(t,async()=>responses.shift(),bytes=>{decoded++;assert.deepEqual(new Uint8Array(bytes),Uint8Array.of(1,2,3));});
-  assert.deepEqual(await loadAudioWaveform('https://example.test/a.wav'),[.5]);
-  await assert.rejects(loadAudioWaveform('https://example.test/a.wav'),TypeError);
+  assert.deepEqual(await loadWithoutDeadline('https://example.test/a.wav'),[.5]);
+  await assert.rejects(loadWithoutDeadline('https://example.test/a.wav'),TypeError);
   assert.equal(decoded,1);assert.equal(body.locked,false);assert.equal(empty.locked,false);
 });
 
@@ -115,11 +122,11 @@ test('duration and aggregate channel sample limits independently prevent wavefor
     async decodeAudioData(){return {duration:2,length:samples.length,numberOfChannels:2,getChannelData:()=>{reads++;return samples;}};}
   };
   const blob=new Blob(['audio']);
-  await assert.rejects(loadAudioWaveform(blob,{maxDuration:1,maxSamples:100}),RangeError);
-  await assert.rejects(loadAudioWaveform(blob,{maxDuration:2,maxSamples:15}),RangeError);
+  await assert.rejects(loadWithoutDeadline(blob,{maxDuration:1,maxSamples:100}),RangeError);
+  await assert.rejects(loadWithoutDeadline(blob,{maxDuration:2,maxSamples:15}),RangeError);
   assert.equal(reads,0);
   await assert.doesNotReject(async()=>{
-    assert.deepEqual(await loadAudioWaveform(blob,{maxDuration:2,maxSamples:16,bins:2}),[.25,.75]);
+    assert.deepEqual(await loadWithoutDeadline(blob,{maxDuration:2,maxSamples:16,bins:2}),[.25,.75]);
   });
   assert.equal(reads,2);
 });
@@ -134,7 +141,7 @@ test('aborting before fetch headers arrive settles promptly and discards the lat
     assert.equal(options.credentials,'same-origin');
     return native;
   },()=>decoded++);
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal,timeoutMs:null});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal,timeoutMs:null});
   const observed=pending.then(()=>({resolved:true}),error=>({error}));
   abort.abort(reason);
   let timer;
@@ -155,7 +162,7 @@ test('abort between fetch fulfillment and response consumption wins over HTTP va
   const body=new ReadableStream({cancel(){canceled++;}});
   const abort=new AbortController(),reason=new Error('superseded after headers');
   environment(t,()=>native,()=>assert.fail('aborted input must not decode'));
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const rejected=assert.rejects(pending,error=>error===reason);
   const response=new Response(body,{status:206,headers:{'content-length':'10001'}});
   let statusReads=0;
@@ -173,7 +180,7 @@ test('late fetch rejection is consumed after cancellation',async t=>{
   const native=new Promise((_,reject)=>{fail=reject;});
   const abort=new AbortController(),reason=new Error('cancel fetch');
   environment(t,()=>native,()=>assert.fail('aborted input must not decode'));
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const observed=pending.then(()=>null,error=>error);
   abort.abort(reason);
   let timer;
@@ -193,7 +200,7 @@ test('a queued stream failure does not replace the caller abort reason',async t=
   },{highWaterMark:0});
   environment(t,async()=>new Response(body),()=>assert.fail('aborted input must not decode'));
   const abort=new AbortController(),reason=new Error('caller canceled read');
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const rejected=assert.rejects(pending,error=>error===reason);
   await reading;
   assert.equal(body.locked,true);
@@ -212,7 +219,7 @@ test('a stream failure without cancellation is propagated unchanged and releases
   },{highWaterMark:0});
   environment(t,async()=>new Response(body),()=>assert.fail('failed input must not decode'));
   const abort=new AbortController(),reason=new TypeError('native stream failed');
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const rejected=assert.rejects(pending,error=>error===reason);
   await reading;
   assert.equal(body.locked,true);
@@ -232,7 +239,7 @@ test('canceling an in-flight read does not await a stalled stream cancel algorit
   },{highWaterMark:0});
   environment(t,async()=>new Response(body),()=>assert.fail('aborted input must not decode'));
   const abort=new AbortController(),reason=new Error('cancel stalled stream');
-  const pending=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal});
+  const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const observed=pending.then(()=>null,error=>error);
   await reading;
   abort.abort(reason);
@@ -267,7 +274,7 @@ test('synthetic abort cannot truncate a partially collected response or consume 
     const abort=new AbortController(),reason=new Error('actual stream cancellation');
     if(!legacy)abort.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
     let outcome;
-    const observed=loadAudioWaveform('https://example.test/a.wav',{signal:abort.signal})
+    const observed=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal})
       .then(value=>{outcome={value};},error=>{outcome={error};});
     try{
       await reading;
@@ -317,7 +324,7 @@ test('fragmented streams yield to tasks before decoding, including empty chunks'
       assert.deepEqual(new Uint8Array(bytes),expected);
     });
     try{
-      const outcome=await loadAudioWaveform('https://example.test/fragmented.wav',{signal:abort.signal})
+      const outcome=await loadWithoutDeadline('https://example.test/fragmented.wav',{signal:abort.signal})
         .then(value=>({value}),error=>({error}));
       assert.equal(timerRan,true);
       if(cancel){
@@ -353,7 +360,7 @@ test('canceling a delayed stream task yield removes its timer and releases the r
     // Model a throttled browser timer without depending on wall-clock time.
     globalThis.setTimeout=callback=>{timers.set(++timerId,callback);return timerId;};
     globalThis.clearTimeout=id=>{timers.delete(id);};
-    const observed=loadAudioWaveform('https://example.test/fragmented.wav',{signal:abort.signal,timeoutMs:null})
+    const observed=loadWithoutDeadline('https://example.test/fragmented.wav',{signal:abort.signal,timeoutMs:null})
       .then(value=>({value}),error=>({error}));
     for(let i=0;i<100&&!timers.size;i++)await new Promise(resolve=>setImmediate(resolve));
     assert.equal(timers.size,1);

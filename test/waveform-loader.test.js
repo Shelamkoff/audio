@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { AudioPlayer } from '../src/player.js';
 import { Playlist, loadAudioWaveform, bindAudioWaveforms } from '../src/index.js';
 
+// These tests isolate the original admission, stream and cancellation
+// machinery. Deadline behavior has separate deterministic timer tests.
+function loadWithoutDeadline(source,options={}){
+  if(!options||typeof options!=='object'||Array.isArray(options))return loadAudioWaveform(source,options);
+  return loadAudioWaveform(source,{timeoutMs:null,...options});
+}
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const defer = () => { let resolve, reject; const promise = new Promise((ok, fail) => {resolve=ok;reject=fail;}); return {promise,resolve,reject}; };
 class Media extends EventTarget {
@@ -74,12 +81,12 @@ test('destroying player aborts analysis; existing peaks and null results are not
 });
 test('loader validates limits and aborted signals before accessing browser decoder', async () => {
   for(const options of [{bins:0},{maxBytes:0},{maxDuration:Infinity},{maxSamples:0},null,[]]) {
-    await assert.rejects(loadAudioWaveform(new Blob(['x']),options),TypeError);
+    await assert.rejects(loadWithoutDeadline(new Blob(['x']),options),TypeError);
   }
   const abort=new AbortController();abort.abort();
-  await assert.rejects(loadAudioWaveform(new Blob(['x']),{signal:abort.signal}),{name:'AbortError'});
-  await assert.rejects(loadAudioWaveform(new Blob(['xx']),{maxBytes:1}),RangeError);
-  await assert.rejects(loadAudioWaveform(new Blob(['x'])),{name:'NotSupportedError'});
+  await assert.rejects(loadWithoutDeadline(new Blob(['x']),{signal:abort.signal}),{name:'AbortError'});
+  await assert.rejects(loadWithoutDeadline(new Blob(['xx']),{maxBytes:1}),RangeError);
+  await assert.rejects(loadWithoutDeadline(new Blob(['x'])),{name:'NotSupportedError'});
 });
 
 test('aborting during native decode rejects promptly and consumes a later decoder rejection', async () => {
@@ -87,7 +94,7 @@ test('aborting during native decode rejects promptly and consumes a later decode
   globalThis.OfflineAudioContext=class { decodeAudioData(){started.resolve();return decoding.promise;} };
   try {
     const controller=new AbortController();
-    const pending=loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal});
+    const pending=loadWithoutDeadline(new Blob(['encoded']),{signal:controller.signal});
     await started.promise;controller.abort();
     await assert.rejects(pending,{name:'AbortError'});
     decoding.reject(Error('native decode finished after abort'));await tick();
@@ -124,7 +131,7 @@ test('settled waveform providers are not aborted after success, failure or opt-o
 test('native Blob size cannot be hidden by an own property', async () => {
   const blob=new Blob(['xxxx']);
   Object.defineProperty(blob,'size',{value:1});
-  await assert.rejects(loadAudioWaveform(blob,{maxBytes:1}),RangeError);
+  await assert.rejects(loadWithoutDeadline(blob,{maxBytes:1}),RangeError);
 });
 
 test('waveform normalization cannot overwrite a reentrant playlist update', async () => {
@@ -164,8 +171,8 @@ test('waveform normalization preserves metadata edited synchronously by the prov
 test('invalid binding options and waveform limits fail before starting work', async () => {
   const {player}=setup();
   for(const options of [null,{}, {load:null},{load:()=>null,onError:1}])assert.throws(()=>bindAudioWaveforms(player,options),TypeError);
-  for(const options of [{bins:513},{bins:1.5},{maxBytes:'16'},{maxSamples:NaN},{maxDuration:0}])await assert.rejects(loadAudioWaveform(new Blob(['x']),options),TypeError);
-  await assert.rejects(loadAudioWaveform({},{}),TypeError);
+  for(const options of [{bins:513},{bins:1.5},{maxBytes:'16'},{maxSamples:NaN},{maxDuration:0}])await assert.rejects(loadWithoutDeadline(new Blob(['x']),options),TypeError);
+  await assert.rejects(loadWithoutDeadline({},{}),TypeError);
   player.destroy();
 });
 
@@ -262,7 +269,7 @@ test('queued fetch, Blob read and decode failures preserve the authoritative abo
             return native();
           }
         };
-        const pending=loadAudioWaveform(stage==='fetch'?'https://example.test/voice.wav':new Blob(['encoded']),{signal:abort.signal});
+        const pending=loadWithoutDeadline(stage==='fetch'?'https://example.test/voice.wav':new Blob(['encoded']),{signal:abort.signal});
         const rejected=assert.rejects(pending,error=>error===(cancel?reason:nativeError),stage+' cancellation='+cancel);
         await started.promise;
         // The native rejection wins the wrapper's first reaction, but the
@@ -297,7 +304,7 @@ async function verifyAbortDelivery(legacy){
       globalThis.fetch=stage==='fetch'?native:previousFetch;
       Blob.prototype.arrayBuffer=stage==='blob'?native:previousRead;
       globalThis.OfflineAudioContext=class{decodeAudioData(){assert.equal(stage,'decode');return native();}};
-      const request=loadAudioWaveform(stage==='fetch'?'https://example.test/a.wav':new Blob(['encoded']),{signal:abort.signal});
+      const request=loadWithoutDeadline(stage==='fetch'?'https://example.test/a.wav':new Blob(['encoded']),{signal:abort.signal});
       observed=request.then(value=>{outcome={value};},error=>{outcome={error};});
       await started.promise;
       abort.signal.dispatchEvent(new Event('abort'));
@@ -321,6 +328,15 @@ async function verifyAbortDelivery(legacy){
 test('legacy signal observation ignores synthetic abort without consuming the actual listener',()=>verifyAbortDelivery(true));
 test('native signal dependencies cancel fetch, Blob read and decode despite blocked abort delivery',()=>verifyAbortDelivery(false));
 
+// A broken mutant must fail an assertion, not leave the test process waiting
+// for a fake timer or a pending native promise.
+async function deadlineOutcome(request){
+  let done=false,outcome;
+  request.then(value=>{done=true;outcome=value;},error=>{done=true;outcome={error};});
+  for(let i=0;i<100&&!done;i++)await tick();
+  assert.ok(done,'deadline request did not settle');return outcome;
+}
+
 test('waveform deadlines cover pending fetch, queue and native decode without releasing a live decoder slot',async()=>{
   const originalTimeout=globalThis.setTimeout,originalClear=globalThis.clearTimeout;
   const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
@@ -334,12 +350,12 @@ test('waveform deadlines cover pending fetch, queue and native decode without re
     };
     globalThis.fetch=(_url,{signal})=>{const job=defer();fetches.push({...job,signal});return job.promise;};
     const observe=request=>request.then(value=>({value}),error=>({error}));
-    const expire=key=>timers.get(key).callback();
+    const expire=key=>{assert.ok(timers.has(key),'expected deadline timer');timers.get(key).callback();};
     const first=observe(loadAudioWaveform('https://example.test/a.wav'));
-    assert.equal(timers.get(1).delay,60_000);
+    assert.equal(timers.get(1)?.delay,60_000);
     assert.equal(fetches.length,1);
     expire(1);
-    assert.equal((await first).error.name,'TimeoutError');
+    assert.equal((await deadlineOutcome(first)).error.name,'TimeoutError');
     assert.equal(fetches[0].signal.aborted,true);
     fetches[0].reject(Error('late network failure'));await tick();
     assert.equal(timers.size,0);
@@ -351,9 +367,9 @@ test('waveform deadlines cover pending fetch, queue and native decode without re
     for(let i=0;i<100&&jobs.length<2;i++)await tick();
     assert.equal(jobs.length,2);
     expire(4);
-    assert.equal((await queued).error.name,'TimeoutError');
+    assert.equal((await deadlineOutcome(queued)).error.name,'TimeoutError');
     expire(2);
-    assert.equal((await a).error.name,'TimeoutError');
+    assert.equal((await deadlineOutcome(a)).error.name,'TimeoutError');
     const next=observe(loadAudioWaveform(blob,{timeoutMs:400}));
     await tick();assert.equal(jobs.length,2);
     jobs[0].reject(Error('obsolete decoder'));await tick();
@@ -361,7 +377,7 @@ test('waveform deadlines cover pending fetch, queue and native decode without re
     assert.equal(jobs.length,3);
     const audio={duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)};
     jobs[1].resolve(audio);jobs[2].resolve(audio);
-    assert.deepEqual((await b).value,[.5]);assert.deepEqual((await next).value,[.5]);
+    assert.deepEqual((await deadlineOutcome(b)).value,[.5]);assert.deepEqual((await deadlineOutcome(next)).value,[.5]);
     assert.equal(timers.size,0);
   }finally{
     for(const job of [...jobs,...fetches])job.reject(Error('test cleanup'));
@@ -377,7 +393,8 @@ test('deadline validation, caller abort reason and explicit opt-out',async()=>{
   const previousFetch=globalThis.fetch,previousDecoder=globalThis.OfflineAudioContext;
   const originalTimeout=globalThis.setTimeout,originalClear=globalThis.clearTimeout;
   const timers=new Map();let id=0,signal;
-  const operation=defer(),second=defer(),caller=new AbortController(),reason=Error('caller cancellation');
+  const operation=defer(),second=defer(),caller=new AbortController(),optOut=new AbortController(),reason=Error('caller cancellation');
+  void operation.promise.catch(()=>{});void second.promise.catch(()=>{});
   try{
     for(const timeoutMs of [0,-1,1.5,NaN,Infinity,2_147_483_648,'60'])await assert.rejects(loadAudioWaveform('https://example.test/a.wav',{timeoutMs}),TypeError);
     globalThis.setTimeout=(callback,delay)=>{timers.set(++id,{callback,delay});return id;};
@@ -385,20 +402,19 @@ test('deadline validation, caller abort reason and explicit opt-out',async()=>{
     globalThis.OfflineAudioContext=class{};
     globalThis.fetch=(_url,options)=>{signal=options.signal;return operation.promise;};
     const first=loadAudioWaveform('https://example.test/a.wav',{timeoutMs:250,signal:caller.signal});
-    const rejected=assert.rejects(first,error=>error===reason);
-    assert.equal(timers.get(1).delay,250);
+    const rejected=first.then(value=>({value}),error=>({error}));
+    assert.equal(timers.get(1)?.delay,250);
     caller.signal.dispatchEvent(new Event('abort'));assert.equal(signal.aborted,false);
-    caller.abort(reason);await rejected;
+    caller.abort(reason);assert.equal((await deadlineOutcome(rejected)).error,reason);
     assert.equal(signal.reason,reason);assert.equal(timers.size,0);
     operation.reject(Error('late failure'));await tick();
-    const optOut=new AbortController();
     globalThis.fetch=(_url,options)=>{assert.equal(options.signal,optOut.signal);return second.promise;};
     const pending=loadAudioWaveform('https://example.test/a.wav',{timeoutMs:null,signal:optOut.signal});
-    const canceled=assert.rejects(pending,{name:'AbortError'});
-    assert.equal(timers.size,0);optOut.abort();await canceled;
+    const canceled=pending.then(value=>({value}),error=>({error}));
+    assert.equal(timers.size,0);optOut.abort();assert.equal((await deadlineOutcome(canceled)).error.name,'AbortError');
     second.reject(Error('late failure'));await tick();
   }finally{
-    caller.abort();operation.reject(Error('test cleanup'));second.reject(Error('test cleanup'));
+    caller.abort();optOut.abort();operation.reject(Error('test cleanup'));second.reject(Error('test cleanup'));
     for(const timer of timers.values())timer.callback();
     globalThis.setTimeout=originalTimeout;globalThis.clearTimeout=originalClear;globalThis.fetch=previousFetch;
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
