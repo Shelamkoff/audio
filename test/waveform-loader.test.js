@@ -579,3 +579,42 @@ test('legacy deadline preserves an earlier blocked caller abort and an earlier d
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
   }
 });
+
+test('waveform options preserve inherited and nonenumerable safety limits and strict analysis mode',async()=>{
+  const previousDecoder=globalThis.OfflineAudioContext;
+  let decodes=0;
+  globalThis.OfflineAudioContext=class{
+    decodeAudioData(){
+      decodes++;
+      return Promise.resolve({duration:1,length:3,numberOfChannels:1,getChannelData:()=>Float32Array.of(.25,.5,.75)});
+    }
+  };
+  try{
+    const source=new Blob(['encoded']);
+    for(const shape of ['inherited','nonenumerable']){
+      const options=(key,value)=>shape==='inherited'
+        ?Object.assign(Object.create({[key]:value}),{timeoutMs:null})
+        :Object.defineProperty({timeoutMs:null},key,{value});
+      let before=decodes;
+      await assert.rejects(loadAudioWaveform(source,options('maxBytes',1)),RangeError);
+      await assert.rejects(loadAudioWaveform(source,options('mode','pcm-wav')),{name:'EncodingError'});
+      await assert.rejects(loadAudioWaveform(source,options('mode','invalid')),TypeError);
+      assert.equal(decodes,before,'limits and strict mode must not enter the native decoder');
+      await assert.rejects(loadAudioWaveform(source,options('maxDuration',.5)),RangeError);
+      await assert.rejects(loadAudioWaveform(source,options('maxSamples',2)),RangeError);
+      assert.deepEqual(await loadAudioWaveform(source,options('bins',1)),[.75]);
+      assert.equal(decodes,before+3);
+    }
+    const accessed=[];
+    const settings=Object.create({get bins(){accessed.push('bins');return 2;}});
+    Object.defineProperties(settings,{
+      timeoutMs:{value:null},
+      maxBytes:{get(){accessed.push('maxBytes');return source.size;}},
+      unrelated:{enumerable:true,get(){assert.fail('an unrelated option must not be evaluated');}}
+    });
+    assert.deepEqual(await loadAudioWaveform(source,settings),[.25,.75]);
+    assert.deepEqual(accessed,['bins','maxBytes'],'each documented accessor is read once');
+  }finally{
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
+  }
+});

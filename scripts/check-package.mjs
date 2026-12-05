@@ -42,7 +42,7 @@ assert.ok(readFileSync(new URL(import.meta.resolve('@shelamkoff/audio/styles.css
 assert.throws(()=>import.meta.resolve('@shelamkoff/audio/src/player.js'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
 `);
   execute(process.execPath,['runtime.mjs'],consumer);
-  writeFileSync(join(consumer,'consumer.ts'),`import { Playlist, createAudioPlayer, bindAudioWaveforms, type AudioPlayer, type PlayerState, type ScrubSession } from '@shelamkoff/audio';
+  writeFileSync(join(consumer,'consumer.ts'),`import { Playlist, createAudioPlayer, bindAudioWaveforms, loadAudioWaveform, type AudioPlayer, type PlayerState, type ScrubSession, type WaveformLoadOptions } from '@shelamkoff/audio';
 import { mountAudioPlayer, type AudioPlayerView, type ViewOptions } from '@shelamkoff/audio/view';
 import '@shelamkoff/audio/styles.css';
 const player: AudioPlayer = createAudioPlayer({playlist:new Playlist([{id:'voice',src:'/voice.wav',waveform:[.5]}])});
@@ -55,6 +55,14 @@ const off=player.subscribe((state:PlayerState)=>{
 // @ts-expect-error invalid layout must fail
 mountAudioPlayer(document.createElement('div'),player,{layout:'invalid'});
 const unbind=bindAudioWaveforms(player,{load:(_track,_signal,source)=>{const url:string=source;return url?null:null;}});
+const pcmOptions: WaveformLoadOptions={mode:'pcm-wav',timeoutMs:null,maxBytes:4096,maxSamples:1024,maxDuration:2,bins:32};
+const peaks: readonly number[]=await loadAudioWaveform(new Blob(),pcmOptions);
+// @ts-expect-error analysis mode is a closed union
+await loadAudioWaveform('/voice.wav',{mode:'other'});
+// @ts-expect-error timeout is numeric or null
+await loadAudioWaveform('/voice.wav',{timeoutMs:'1000'});
+// @ts-expect-error returned peak data must be readonly
+peaks[0]=1;
 const currentSource:string|null=player.state.currentSource;
 const currentArtwork:string|null=player.state.currentArtwork;
 // @ts-expect-error resolved artwork is readonly

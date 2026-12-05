@@ -300,7 +300,11 @@ async function readPcmWaveform(bytes,bins,maxDuration,maxSamples,signal){
  */
 export async function loadAudioWaveform(source, options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Expected waveform options');
-  const {timeoutMs=60_000,signal:caller,...limits}=options;
+  const {timeoutMs=60_000,signal:caller}=options;
+  // Read only the documented fields, including inherited and nonenumerable
+  // properties. Copying an options object with rest/spread would silently
+  // discard some caller-supplied resource limits and the strict PCM mode.
+  const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,mode='native'}=options;
   caller?.throwIfAborted();
   // Null explicitly opts out and retains the caller's original signal.
   let signal=caller;
@@ -327,7 +331,7 @@ export async function loadAudioWaveform(source, options = {}) {
     if(forward)events?.addEventListener('abort',forward);
     // Reconcile cancellation at the actual public promise boundary, not
     // just within the nested reader or cooperative peak scanner.
-    const peaks=await readWaveform(source,{...limits,...(signal?{signal}:{})});
+    const peaks=await readWaveform(source,{bins,maxBytes,maxDuration,maxSamples,mode,...(signal?{signal}:{})});
     checkCancellation();
     return peaks;
   }catch(error){
@@ -373,9 +377,10 @@ async function readDecodedPeaks(audio,bins,signal){
   return Object.freeze(peaks);
 }
 
-/** @param {Blob|string} source @param {WaveformLoadOptions} options */
+/** @typedef {Required<Omit<WaveformLoadOptions,'timeoutMs'|'signal'>> & Pick<WaveformLoadOptions,'signal'>} ReadWaveformOptions */
+/** @param {Blob|string} source @param {ReadWaveformOptions} options */
 async function readWaveform(source,options) {
-  const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,signal,mode='native'} = options;
+  const {bins,maxBytes,maxDuration,maxSamples,signal,mode} = options;
   if(mode!=='native'&&mode!=='pcm-wav')throw new TypeError('Invalid waveform analysis mode');
   positiveInteger(bins,'bins'); if (bins>512) throw new TypeError('Expected 1–512 waveform bins');
   positiveInteger(maxBytes,'maxBytes'); positiveInteger(maxSamples,'maxSamples');

@@ -216,3 +216,5 @@ After a Linux WebKit view failure, `test/browser/diagnose_native_document.py` co
 The CI workflow runs required browser integration checks before the optional failure-triggered native diagnostic probes. Probes have individual time limits and cannot waive an earlier failure. Superseded automatic branch/PR runs on the same ref are canceled to preserve runner capacity; explicitly dispatched diagnostic runs and distinct release tags are not canceled by a new branch push. Only a complete successful run for the exact release revision counts as acceptance.
 
 Cancellation is reconciled at the public waveform promise's final settlement boundary, including the microtask interval after scanning completes. An aborted request returns its authoritative cancellation reason rather than stale peaks or a superseded native failure.
+
+The waveform loader reads only its documented option fields, including inherited and nonenumerable properties, once per request. Unrelated getters are not evaluated. This ensures supplied analysis modes and resource limits are not accidentally replaced by defaults when options come from a class instance or property descriptor.
