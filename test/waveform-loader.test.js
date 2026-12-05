@@ -502,3 +502,80 @@ test('cancellation wins at the public waveform settlement boundary after a succe
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
   }
 });
+
+test('legacy blocked abort delivery cannot publish a result or replace the caller cancellation reason',async()=>{
+  const originalAny=AbortSignal.any,previousDecoder=globalThis.OfflineAudioContext;
+  AbortSignal.any=undefined;
+  try{
+    for(const failure of [false,true]){
+      const controller=new AbortController(),reason=Error('blocked caller abort');
+      controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
+      const operation=defer(),started=defer();
+      const nativeError=Error('superseded decoder failure');
+      globalThis.OfflineAudioContext=class{
+        decodeAudioData(){started.resolve();return operation.promise;}
+      };
+      const request=loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal,timeoutMs:1000})
+        .then(value=>({value}),error=>({error}));
+      try{
+        await started.promise;
+        controller.abort(reason);
+        if(failure)operation.reject(nativeError);
+        else operation.resolve({duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)});
+        const result=await deadlineOutcome(request);
+        assert.equal(result.error,reason,'blocked abort must win after decoder settlement, failure='+failure);
+      }finally{
+        operation.reject(nativeError);await request;
+      }
+    }
+  }finally{
+    AbortSignal.any=originalAny;
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
+  }
+});
+
+test('legacy deadline preserves an earlier blocked caller abort and an earlier delivered timeout',async()=>{
+  const originalAny=AbortSignal.any,previousDecoder=globalThis.OfflineAudioContext,previousFetch=globalThis.fetch;
+  const previousTimeout=globalThis.setTimeout,previousClear=globalThis.clearTimeout;
+  AbortSignal.any=undefined;
+  try{
+    for(const abortFirst of [true,false]){
+      const timers=new Map();let id=0,effective;
+      globalThis.setTimeout=(callback,delay)=>{timers.set(++id,{callback,delay});return id;};
+      globalThis.clearTimeout=key=>timers.delete(key);
+      const controller=new AbortController(),reason=Error('blocked caller abort before deadline');
+      controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
+      const operation=defer();
+      globalThis.OfflineAudioContext=class{};
+      globalThis.fetch=(_url,{signal})=>{effective=signal;return operation.promise;};
+      const request=loadAudioWaveform('https://example.test/a.wav',{signal:controller.signal,timeoutMs:200})
+        .then(value=>({value}),error=>({error}));
+      try{
+        assert.equal(timers.get(1)?.delay,200);
+        assert.ok(effective);
+        if(abortFirst)controller.abort(reason);
+        timers.get(1).callback();
+        if(!abortFirst)controller.abort(reason);
+        const outcome=await deadlineOutcome(request);
+        assert.equal(effective.aborted,true);
+        if(abortFirst){
+          assert.equal(effective.reason,reason);
+          assert.equal(outcome.error,reason);
+        }else{
+          assert.equal(effective.reason.name,'TimeoutError');
+          assert.equal(outcome.error,effective.reason);
+        }
+        assert.equal(timers.size,0);
+      }finally{
+        controller.abort(reason);
+        operation.reject(Error('late network failure'));
+        for(const timer of [...timers.values()])timer.callback();
+        await request;await tick();
+      }
+    }
+  }finally{
+    AbortSignal.any=originalAny;globalThis.fetch=previousFetch;
+    globalThis.setTimeout=previousTimeout;globalThis.clearTimeout=previousClear;
+    if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
+  }
+});

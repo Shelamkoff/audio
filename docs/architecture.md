@@ -219,3 +219,7 @@ A fulfilled native play promise for the current request must not be reported as 
 ## Public waveform settlement boundary
 
 The final public loader continuation checks the effective abort signal after the nested reader and peak scanner settle, for both fulfillment and rejection. This prevents a cancellation queued between inner and outer promise settlement from returning stale peaks or masking the authoritative cancellation reason. The same check applies when deadlines are explicitly disabled. No extra cancellation check is necessary in the inner reader's exception boundary; admission cleanup stays in its finally block. Cancellation after the public promise settles is not retroactive.
+
+## Legacy cancellation delivery fallback
+
+On browsers without native AbortSignal.any, a caller can prevent abort-event forwarding with stopImmediatePropagation. Final public settlement first checks the effective signal (preserving its first delivered reason), then the original caller signal when distinct. If a cooperative deadline fires after an earlier blocked caller abort, it aborts the effective signal with that caller reason rather than substituting TimeoutError. An already-delivered timeout is not overwritten by later caller cancellation. This closes the result/diagnostic ambiguity but does not promise immediate interruption of a stalled native operation when legacy event delivery is suppressed and the deadline is disabled.

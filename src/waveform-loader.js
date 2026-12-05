@@ -314,17 +314,24 @@ export async function loadAudioWaveform(source, options = {}) {
     signal=controller.signal;
     events=cancellationEvents(caller);
     forward=()=>{if(caller?.aborted)controller.abort(caller.reason);};
-    timer=setTimeout(()=>controller.abort(new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
+    timer=setTimeout(()=>controller.abort(caller?.aborted?caller.reason:new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
   }
+  const checkCancellation=()=>{
+    // Preserve the effective signal's first delivered reason. On older
+    // engines a host can stop the caller's abort event before forwarding;
+    // its actual aborted state still takes precedence over a result.
+    signal?.throwIfAborted();
+    if(signal!==caller)caller?.throwIfAborted();
+  };
   try{
     if(forward)events?.addEventListener('abort',forward);
     // Reconcile cancellation at the actual public promise boundary, not
     // just within the nested reader or cooperative peak scanner.
     const peaks=await readWaveform(source,{...limits,...(signal?{signal}:{})});
-    signal?.throwIfAborted();
+    checkCancellation();
     return peaks;
   }catch(error){
-    signal?.throwIfAborted();throw error;
+    checkCancellation();throw error;
   }finally{
     if(timer!==undefined)clearTimeout(timer);
     if(forward)events?.removeEventListener('abort',forward);
