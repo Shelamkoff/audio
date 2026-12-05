@@ -618,3 +618,60 @@ test('waveform options preserve inherited and nonenumerable safety limits and st
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
   }
 });
+
+test('waveform binding captures and validates each callback exactly once',async()=>{
+  for(const outcome of ['success','failure']){
+    const {player}=setup();
+    let loadReads=0,errorReads=0,loads=0,reports=0;
+    const failure=Error('provider failed');
+    const options=Object.create({
+      get load(){
+        loadReads++;
+        return loadReads===1?()=>{
+          loads++;
+          if(outcome==='failure')throw failure;
+          return [.75];
+        }:null;
+      },
+      get onError(){
+        errorReads++;
+        return errorReads===1?(error,track)=>{
+          reports++;
+          assert.equal(error,failure);
+          assert.equal(track.id,'a');
+        }:undefined;
+      }
+    });
+    let dispose=()=>{};
+    try{
+      dispose=bindAudioWaveforms(player,options);
+      await tick();
+      assert.equal(loadReads,1);
+      assert.equal(errorReads,1);
+      assert.equal(loads,1);
+      assert.equal(reports,outcome==='failure'?1:0);
+      assert.deepEqual(player.state.currentTrack.waveform,outcome==='success'?[.75]:undefined);
+      player.setVolume(.5);await tick();
+      assert.equal(loadReads,1);assert.equal(errorReads,1);
+      assert.equal(loads,1);
+    }finally{dispose();player.destroy();}
+  }
+});
+
+test('invalid binding option shapes and callback getters do not claim controller ownership',async()=>{
+  const {player}=setup();
+  let called=0;
+  const callback=()=>{called++;return [.25];};
+  const array=Object.assign([],{load:callback});
+  const fn=Object.assign(()=>{},{load:callback});
+  const error=Error('callback getter failed');
+  const throwing={get load(){throw error;}};
+  for(const options of [array,fn,{load:callback,onError:null}]){
+    assert.throws(()=>bindAudioWaveforms(player,options),TypeError);
+  }
+  assert.throws(()=>bindAudioWaveforms(player,throwing),value=>value===error);
+  assert.equal(called,0);
+  const dispose=bindAudioWaveforms(player,{load:callback});
+  try{await tick();assert.equal(called,1);assert.deepEqual(player.state.currentTrack.waveform,[.25]);}
+  finally{dispose();player.destroy();}
+});

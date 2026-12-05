@@ -227,3 +227,7 @@ On browsers without native AbortSignal.any, a caller can prevent abort-event for
 ## Waveform option normalization
 
 The public loader captures the documented option fields explicitly, once per call, before admission or I/O. Both inherited and nonenumerable properties are accepted consistently with structural options objects. Unknown own properties and their accessors are not enumerated. The private reader receives normalized limits and mode; the public boundary alone owns the timeout and caller cancellation signal. This prevents default native decoding or larger default byte/sample/duration limits from replacing a caller's supplied strict analysis settings.
+
+## Waveform binding callback normalization
+
+Capture `load` and `onError` once, validate the captured callbacks, and only then claim exclusive binding ownership. Re-reading a getter after validation can replace a valid function with an invalid or unintended callback; the binding must retain the validated identity. Invalid option records and throwing accessors leave ownership unclaimed.

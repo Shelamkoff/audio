@@ -474,8 +474,11 @@ function scheduleJob(job) {
  * @returns {()=>void} Idempotent teardown; also triggered by player.destroy().
  */
 export function bindAudioWaveforms(player, options) {
-  if (!options || typeof options.load!=='function' || (options.onError!==undefined && typeof options.onError!=='function')) throw new TypeError('Expected a waveform provider');
+  if(!options||typeof options!=='object'||Array.isArray(options))throw new TypeError('Expected a waveform provider');
+  // Validate exactly the callbacks this binding will use. Getters may
+  // return different values on subsequent reads or run host code.
   const {load,onError}=options;
+  if(typeof load!=='function'||(onError!==undefined&&typeof onError!=='function'))throw new TypeError('Expected a waveform provider');
   if(boundPlayers.has(player))throw new DOMException('A waveform provider is already bound to this player','InvalidStateError');
   /** @type {Job|null} */ let job=null;
   let disposed=false;
