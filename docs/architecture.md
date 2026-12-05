@@ -203,3 +203,7 @@ Opt-in mode pcm-wav validates little-endian RIFF/WAVE container size, chunk boun
 ## Cooperative native peak scan
 
 After native decode succeeds, admission remains owned until peak scanning completes. Large decoded buffers are scanned through contiguous zero-copy subarray views, splitting each original bin as needed to yield after 262,144 samples. Maxima combine associatively, preserving exact synchronous peak results. Abort during scanning cancels a task yield and releases the slot; abort during a still-pending native decode transfers slot release to actual native settlement. The public synchronous PCM helper is unchanged.
+
+## Exclusive waveform provider ownership
+
+A controller permits at most one active waveform binding. Duplicate binding attempts fail with InvalidStateError without starting work. Ownership is weakly tracked, released on disposal or failed setup, and removed before abort dispatch so a provider's abort listener can synchronously install a replacement. Stale disposal handles cannot release another binding.

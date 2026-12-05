@@ -87,7 +87,7 @@ const unbind = bindAudioWaveforms(player, {
   load: (track, signal, source) => loadAudioWaveform(source, { signal, bins: 96 }),
   onError: (error, track) => console.warn('Waveform unavailable', track.id, error)
 });
-// One binding per player, shared by every mounted view.
+// One binding per player, shared by every mounted view; a second active binding throws InvalidStateError. Dispose the old binding before replacing it.
 unbind(); // Also disposed automatically when player.destroy() is called.
 ```
 

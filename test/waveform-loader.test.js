@@ -420,3 +420,49 @@ test('deadline validation, caller abort reason and explicit opt-out',async()=>{
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
   }
 });
+
+test('only one live waveform binding per player, and disposal releases exclusive ownership',async()=>{
+  const {player}=setup(),other=setup().player;
+  const first=defer();let starts=0,aborts=0;
+  let off=()=>{},replacement=()=>{},otherOff=()=>{};
+  try{
+    off=bindAudioWaveforms(player,{load:(_track,signal)=>{
+      starts++;
+      signal.addEventListener('abort',()=>{aborts++;},{once:true});
+      return first.promise;
+    }});
+    assert.throws(()=>bindAudioWaveforms(player,{load:()=>{assert.fail('duplicate provider ran');}}),{name:'InvalidStateError'});
+    otherOff=bindAudioWaveforms(other,{load:()=>[.25]});
+    await tick();
+    assert.equal(starts,1);assert.deepEqual(other.state.currentTrack.waveform,[.25]);
+    off();off();assert.equal(aborts,1);
+    replacement=bindAudioWaveforms(player,{load:()=>[.75]});
+    // A stale disposal handle cannot release a newer binding.
+    off();assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),{name:'InvalidStateError'});
+    first.resolve([.1]);await tick();
+    assert.deepEqual(player.state.currentTrack.waveform,[.75]);
+    player.destroy();
+    assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),{name:'InvalidStateError'});
+  }finally{first.resolve(null);off();replacement();otherOff();player.destroy();other.destroy();}
+});
+
+test('exclusive waveform ownership is released before provider abort reentrancy and failed subscription',async()=>{
+  const {player}=setup();let replacement=()=>{},old=()=>{},attempts=0;
+  const pending=defer(),baseSubscribe=player.subscribe.bind(player);
+  try{
+    player.subscribe=()=>{throw Error('subscription failed');};
+    assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),/subscription failed/);
+    player.subscribe=baseSubscribe;
+    old=bindAudioWaveforms(player,{load:(_track,signal)=>{
+      attempts++;
+      signal.addEventListener('abort',()=>{
+        replacement=bindAudioWaveforms(player,{load:()=>[.6]});
+      },{once:true});
+      return pending.promise;
+    }});
+    await tick();assert.equal(attempts,1);
+    old();await tick();
+    assert.deepEqual(player.state.currentTrack.waveform,[.6]);
+    assert.throws(()=>bindAudioWaveforms(player,{load:()=>null}),{name:'InvalidStateError'});
+  }finally{player.subscribe=baseSubscribe;pending.resolve(null);old();replacement();player.destroy();}
+});

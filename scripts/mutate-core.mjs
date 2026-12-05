@@ -97,6 +97,8 @@ const mutants=[
   ['waveform-loader.js','scan large native PCM synchronously','if(audio.length*audio.numberOfChannels<=analysisSampleBatch)return createWaveformPeaks(channels,bins);','return createWaveformPeaks(channels,bins);'],
   ['waveform-loader.js','release decoded scan admission before processing','return await readDecodedPeaks(audio,bins,signal);','return readDecodedPeaks(audio,bins,signal);'],
   ['waveform-loader.js','discard a previous native partial peak','peaks[bin]=Math.max(peaks[bin],partial);','peaks[bin]=partial;'],
+  ['waveform-loader.js','permit duplicate providers on one player',"if(boundPlayers.has(player))throw new DOMException('A waveform provider is already bound to this player','InvalidStateError');",''],
+  ['waveform-loader.js','retain exclusive waveform ownership after disposal','boundPlayers.delete(player);unsubscribe();cancel();','unsubscribe();cancel();'],
   ['waveform-loader.js','start more than two native analyses','if(activeAnalyses<activeLimit && waitingAnalyses.size===0){','if(true){'],
   ['waveform-loader.js','do not limit the waiting analysis queue','if(waitingAnalyses.size>=waitingLimit)throw','if(false)throw'],
   ['waveform-loader.js','retain canceled waiters in the admission queue','waitingAnalyses.delete(grant);',''],

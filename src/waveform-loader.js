@@ -425,6 +425,8 @@ async function readWaveform(source,options) {
 /** @typedef {{controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} ProviderReaction */
 /** @typedef {{id:string,source:string,reaction:ProviderReaction}} Job */
 /** @typedef {{dispose:(()=>void)|null}} BindingLifetime */
+/** @type {WeakSet<AudioPlayer>} */
+const boundPlayers=new WeakSet();
 
 /** @param {BindingLifetime} lifetime @returns {()=>void} */
 function bindingHandle(lifetime) {
@@ -455,6 +457,7 @@ function scheduleJob(job) {
 export function bindAudioWaveforms(player, options) {
   if (!options || typeof options.load!=='function' || (options.onError!==undefined && typeof options.onError!=='function')) throw new TypeError('Expected a waveform provider');
   const {load,onError}=options;
+  if(boundPlayers.has(player))throw new DOMException('A waveform provider is already bound to this player','InvalidStateError');
   /** @type {Job|null} */ let job=null;
   let disposed=false;
   /** @type {BindingLifetime} */ const lifetime={dispose:null};
@@ -499,9 +502,19 @@ export function bindAudioWaveforms(player, options) {
     };
     scheduleJob(current.reaction);
   }
-  const unsubscribe=player.subscribe(observe);
-  function dispose() { if (disposed) return;disposed=true;lifetime.dispose=null;unsubscribe();cancel(); }
+  /** @type {()=>void} */ let unsubscribe=()=>{};
+  function dispose() {
+    if(disposed)return;
+    disposed=true;lifetime.dispose=null;
+    // Release ownership before abort dispatch: a host can synchronously
+    // bind its replacement from a provider's abort listener.
+    boundPlayers.delete(player);unsubscribe();cancel();
+  }
   lifetime.dispose=dispose;
-  observe();
-  return bindingHandle(lifetime);
+  boundPlayers.add(player);
+  try{
+    unsubscribe=player.subscribe(observe);
+    observe();
+    return bindingHandle(lifetime);
+  }catch(error){dispose();throw error;}
 }
