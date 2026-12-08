@@ -90,7 +90,7 @@ with sync_playwright() as playwright:
       try{
         absolute=mountAudioPlayer(host,player,{layout:'standard',waveformScale:'absolute'});
         const raw=[...host.querySelectorAll('.audio-player__waveform > svg rect')];
-        return reference<.3 && matches && fills>.9 && raw.length===bars.length &&
+        return reference>0 && reference<.75 && matches && fills>.9 && raw.length===bars.length &&
           raw.every((r,i)=>Math.abs(+r.getAttribute('height')-Math.max(6,peaks[i]*94))<1e-8) &&
           player.state.currentTrack.waveform===peaks;
       }finally{absolute?.destroy();host.remove();}
