@@ -58,6 +58,7 @@ with sync_playwright() as playwright:
       const moduleUrl = URL.createObjectURL(new Blob([linked+'\nexport {player,views,unbindWaveforms};'], {type:'text/javascript'}));
       const {player,views,unbindWaveforms} = await import(moduleUrl);
       window.player=player;window.views=views;window.unbindWaveforms=unbindWaveforms;
+      window.mountAudioPlayer=(await import(urls['view.js'])).mountAudioPlayer;
     }''', {'files': files, 'demo': (root / 'demo' / 'demo.js').read_text()})
     try:
         page.wait_for_function("player.state.status==='ready' && document.querySelector('#compact [data-timeline=waveform]')",timeout=10000)
@@ -73,8 +74,35 @@ with sync_playwright() as playwright:
     assert standard.locator('.audio-player__waveform:visible').count() == 0
     assert compact.locator('.audio-player__waveform > svg rect').count() == 80
     assert page.evaluate('new Set([...document.querySelectorAll("#compact .audio-player__waveform > svg rect")].map(r=>r.getAttribute("height"))).size > 10')
-    # The rendered amplitude must be derived from the exact selected track's PCM peaks.
-    assert page.evaluate('''Array.from(document.querySelectorAll('#compact .audio-player__waveform > svg rect')).every((r,i)=>Math.abs(+r.getAttribute('height')-Math.max(6,player.state.currentTrack.waveform[i]*94))<1e-8)''')
+    # Relative scaling is the default, with independent absolute opt-out per view.
+    # Check SVG values, actual pixel height, both paint layers and untouched PCM.
+    assert page.evaluate('''()=>{
+      const peaks=player.state.currentTrack.waveform, reference=Math.max(...peaks);
+      const graphic=document.querySelector('#compact .audio-player__waveform');
+      const bars=[...graphic.querySelectorAll(':scope > svg rect')];
+      const played=[...graphic.querySelectorAll('.audio-player__waveform-played rect')];
+      const matches=bars.every((r,i)=>Math.abs(+r.getAttribute('height')-Math.max(6,(peaks[i]/reference)*94))<1e-8 &&
+        r.getAttribute('height')===played[i]?.getAttribute('height') &&
+        Math.abs(+r.getAttribute('y')+(+r.getAttribute('height'))/2-50)<1e-8);
+      const fills=Math.max(...bars.map(r=>r.getBoundingClientRect().height))/graphic.getBoundingClientRect().height;
+      const host=document.createElement('div');document.body.append(host);
+      let absolute;
+      try{
+        absolute=mountAudioPlayer(host,player,{layout:'standard',waveformScale:'absolute'});
+        const raw=[...host.querySelectorAll('.audio-player__waveform > svg rect')];
+        return reference<.3 && matches && fills>.9 && raw.length===bars.length &&
+          raw.every((r,i)=>Math.abs(+r.getAttribute('height')-Math.max(6,peaks[i]*94))<1e-8) &&
+          player.state.currentTrack.waveform===peaks;
+      }finally{absolute?.destroy();host.remove();}
+    }''')
+    assert page.evaluate('''()=>{
+      const host=document.createElement('div');
+      for(const waveformScale of ['invalid',null,1]){
+        try{mountAudioPlayer(host,player,{waveformScale});return false;}
+        catch(error){if(error.name!=='TypeError'||host.childNodes.length)return false;}
+      }
+      return true;
+    }''')
     assert compact.get_by_role('button', name='More controls').get_attribute('aria-expanded') == 'false'
     assert compact.get_by_role('button', name='Next track').count() == 0
     compact.get_by_role('button', name='More controls').click()
@@ -165,6 +193,7 @@ with sync_playwright() as playwright:
     page.wait_for_function("player.state.currentTrack.title==='voice.wav' && player.state.currentTrack.waveform?.length===96 && player.state.status==='ready'")
     assert compact.locator('.audio-player__waveform:visible').count()==1
     assert page.evaluate('player.state.currentTrack.waveform.every(v=>Math.abs(v-.25)<.001)')
+    assert page.evaluate('''[...document.querySelectorAll('#compact .audio-player__waveform > svg rect')].every(r=>+r.getAttribute('height')===94)''')
     assert page.evaluate('demoDecoderCalls===0')
     # Missing peaks never produce decorative fake bars; the native slider remains.
     page.evaluate("unbindWaveforms();player.setPlaylist(player.state.playlist.withUpdatedTrack({id:player.state.currentTrack.id,src:player.state.currentTrack.src,title:'No peaks'}))")

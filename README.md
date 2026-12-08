@@ -41,6 +41,7 @@ Snapshots are immutable. Read the initial state through `player.state`; `subscri
 |---|---|---|
 | `layout` | `compact`, `standard`, `playlist` | `playlist` |
 | `timeline` | `waveform`, `progress` | `waveform` |
+| `waveformScale` | `relative`, `absolute` | `relative` |
 | `theme` | `auto`, `light`, `dark` | `auto` |
 | `showArtwork` | boolean | false |
 | `labels` | partial `PlayerLabels` (including playback errors) | English |
@@ -49,7 +50,7 @@ Compact mode exposes playback, timeline and speed directly; its More controls bu
 
 ### Real waveform data
 
-Pass an optional `waveform` array of 1–512 finite absolute PCM peaks in [0,1] on each track. The array represents consecutive, equal-duration intervals of the whole recording, and is copied and frozen. The display aggregates at most 80 bars by maximum peak, with a small visual minimum height for silence.
+Pass an optional `waveform` array of 1–512 finite absolute PCM peaks in [0,1] on each track. The array represents consecutive, equal-duration intervals of the whole recording, and is copied and frozen. The display aggregates at most 80 bars by maximum peak, with a small visual minimum height for silence. By default, `waveformScale: 'relative'` scales each track to its own maximum peak, so quiet recordings use the available waveform height. Set `waveformScale: 'absolute'` to preserve the same full-scale amplitude reference across tracks. Silent tracks retain minimum-height bars in both modes. Scaling is visual only: the original peaks, media volume and seeking are unchanged.
 
 ```js
 import { createWaveformPeaks, Playlist } from '@shelamkoff/audio';

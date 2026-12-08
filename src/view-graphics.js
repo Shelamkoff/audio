@@ -35,13 +35,34 @@ export function setControlIcon(button, icon) {
   button.dataset.icon=icon;
 }
 
+/** @typedef {'relative'|'absolute'} WaveformScale */
+
+/**
+ * Aggregate validated PCM peaks into at most 80 bars. Scaling affects
+ * presentation only; the track's absolute peaks remain untouched.
+ * @param {readonly number[]} peaks
+ * @param {WaveformScale} scale
+ * @returns {number[]}
+ */
+export function calculateWaveformBarHeights(peaks,scale) {
+  const count=Math.min(80,peaks.length);
+  const reference=scale==='relative'?(Math.max(...peaks)||1):1;
+  return Array.from({length:count},(_,i)=>{
+    let peak=0;
+    for (let j=Math.floor(i*peaks.length/count);j<Math.floor((i+1)*peaks.length/count);j++) peak=Math.max(peak,peaks[j]??0);
+    // Divide before multiplying so even positive subnormal peaks stay finite.
+    return Math.max(6,(peak/reference)*94);
+  });
+}
+
 /**
  * A purely visual waveform. The native range input owns all interaction.
  * Geometry changes only when the immutable peaks change; playback updates clip
  * two static SVG layers instead of creating nodes on every timeupdate.
  * @param {Document} doc
+ * @param {WaveformScale} [scale]
  */
-export function createTimelineGraphic(doc) {
+export function createTimelineGraphic(doc,scale='relative') {
   const element=doc.createElement('div'); element.className='audio-player__waveform'; element.hidden=true; element.setAttribute('aria-hidden','true');
   const base=doc.createElementNS(svgNamespace,'svg');
   base.setAttribute('preserveAspectRatio','none'); base.setAttribute('focusable','false');
@@ -60,12 +81,9 @@ export function createTimelineGraphic(doc) {
     if (changed) {
       base.replaceChildren();
       if (peaks) {
-        const count=Math.min(80,peaks.length);
-        base.setAttribute('viewBox','0 0 '+count*4+' 100');
-        for (let i=0;i<count;i++) {
-          let peak=0;
-          for (let j=Math.floor(i*peaks.length/count);j<Math.floor((i+1)*peaks.length/count);j++) peak=Math.max(peak,peaks[j]??0);
-          const height=Math.max(6,peak*94);
+        const heights=calculateWaveformBarHeights(peaks,scale);
+        base.setAttribute('viewBox','0 0 '+heights.length*4+' 100');
+        for (const [i,height] of heights.entries()) {
           const rect=doc.createElementNS(svgNamespace,'rect');
           rect.setAttribute('x',String(i*4+.65));rect.setAttribute('y',String((100-height)/2));
           rect.setAttribute('width','2.7');rect.setAttribute('height',String(height));rect.setAttribute('rx','1.35');

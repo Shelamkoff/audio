@@ -244,7 +244,7 @@ with sync_playwright() as playwright:
       const bar=root.querySelector('.audio-player__waveform > svg rect');
       player.setPlaylist(player.state.playlist.withUpdatedTrack({...player.state.currentTrack,waveform:[.8,.2]}));
       const next=root.querySelector('.audio-player__waveform > svg rect');
-      return bar!==next&&Math.abs(Number(next.getAttribute('height'))-75.2)<.01;
+      return bar!==next&&Math.abs(Number(next.getAttribute('height'))-94)<.01;
     }'''), 'changed waveform not rendered'
     # Fault-inject only the duration metadata of the actual owned element.
     # The native seekable ranges and native currentTime writes stay real.

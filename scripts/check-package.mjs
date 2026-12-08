@@ -46,12 +46,14 @@ assert.throws(()=>import.meta.resolve('@shelamkoff/audio/src/player.js'),{code:'
 import { mountAudioPlayer, type AudioPlayerView, type ViewOptions } from '@shelamkoff/audio/view';
 import '@shelamkoff/audio/styles.css';
 const player: AudioPlayer = createAudioPlayer({playlist:new Playlist([{id:'voice',src:'/voice.wav',waveform:[.5]}])});
-const options: ViewOptions = {layout:'compact',theme:'dark'};
+const options: ViewOptions = {layout:'compact',theme:'dark',waveformScale:'absolute'};
 const view: AudioPlayerView=mountAudioPlayer(document.createElement('div'),player,options);
 const off=player.subscribe((state:PlayerState)=>{
   // @ts-expect-error public state must be readonly
   state.volume=.5;
 });
+// @ts-expect-error invalid waveform scale must fail
+mountAudioPlayer(document.createElement('div'),player,{waveformScale:'invalid'});
 // @ts-expect-error invalid layout must fail
 mountAudioPlayer(document.createElement('div'),player,{layout:'invalid'});
 const unbind=bindAudioWaveforms(player,{load:(_track,_signal,source)=>{const url:string=source;return url?null:null;}});

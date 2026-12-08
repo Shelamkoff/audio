@@ -9,7 +9,8 @@ import { isReportedPlaybackFailure } from './player.js';
 /** @typedef {import('./player.js').RepeatMode} RepeatMode */
 /** @typedef {{play:string,pause:string,previous:string,next:string,seek:string,buffered:string,volume:string,mute:string,unmute:string,rate:string,repeat:string,repeatOff:string,repeatAll:string,repeatOne:string,shuffle:string,playlist:string,empty:string,untitled:string,live:string,loading:string,buffering:string,error:string,region:string,more:string,errorAborted:string,errorNetwork:string,errorDecode:string,errorUnsupported:string,errorNotAllowed:string,errorUnknown:string}} PlayerLabels */
 /** @typedef {'auto'|'light'|'dark'} PlayerTheme */
-/** @typedef {{layout?:'compact'|'standard'|'playlist',timeline?:'waveform'|'progress',theme?:PlayerTheme,labels?:Partial<PlayerLabels>,showArtwork?:boolean}} ViewOptions */
+/** @typedef {import('./view-graphics.js').WaveformScale} WaveformScale */
+/** @typedef {{layout?:'compact'|'standard'|'playlist',timeline?:'waveform'|'progress',waveformScale?:WaveformScale,theme?:PlayerTheme,labels?:Partial<PlayerLabels>,showArtwork?:boolean}} ViewOptions */
 /** @typedef {{destroy():void,setTheme(theme:PlayerTheme):void}} AudioPlayerView */
 
 /** @type {Readonly<PlayerLabels>} */
@@ -25,9 +26,10 @@ function validateTheme(theme) { if (theme !== 'auto' && theme !== 'light' && the
 /** @param {ViewOptions} options */
 function normalizeOptions(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Expected view options');
-  const {layout='playlist',timeline='waveform',theme='auto',showArtwork=false,labels={}} = options;
+  const {layout='playlist',timeline='waveform',waveformScale='relative',theme='auto',showArtwork=false,labels={}} = options;
   if (layout !== 'compact' && layout !== 'standard' && layout !== 'playlist') throw new TypeError('Invalid player layout');
   if (timeline !== 'waveform' && timeline !== 'progress') throw new TypeError('Invalid timeline');
+  if (waveformScale !== 'relative' && waveformScale !== 'absolute') throw new TypeError('Invalid waveform scale');
   validateTheme(theme);
   if (typeof showArtwork !== 'boolean') throw new TypeError('Invalid showArtwork option');
   if (!labels || typeof labels !== 'object' || Array.isArray(labels)) throw new TypeError('Invalid player labels');
@@ -38,7 +40,7 @@ function normalizeOptions(options) {
     if (typeof value !== 'string' || value.trim() === '') throw new TypeError('Invalid label: ' + key);
     text[key] = value;
   }
-  return {layout,timeline,theme,showArtwork,text};
+  return {layout,timeline,waveformScale,theme,showArtwork,text};
 }
 
 /**
@@ -119,7 +121,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   if (!holder || holder.nodeType !== 1 || typeof holder.append !== 'function') throw new TypeError('Expected a DOM holder');
   if (!player || typeof player.subscribe !== 'function' || typeof player.play !== 'function') throw new TypeError('Expected an audio player');
   if (player.state.status === 'destroyed') throw new DOMException('Player is destroyed','InvalidStateError');
-  const {layout,timeline:timelineMode,theme,showArtwork,text} = normalizeOptions(options);
+  const {layout,timeline:timelineMode,waveformScale,theme,showArtwork,text} = normalizeOptions(options);
   const doc = holder.ownerDocument;
   /** @template {keyof HTMLElementTagNameMap} K @param {K} tag @param {string} [className] @returns {HTMLElementTagNameMap[K]} */
   function element(tag,className) { const node=doc.createElement(tag); if (className) node.className=className; return node; }
@@ -155,7 +157,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   // range may emit another input after pointerup, even if pointerdown was canceled.
   seek.style.pointerEvents='none';
   const seekArea=element('div','audio-player__seek-area');
-  const graphic=createTimelineGraphic(doc);
+  const graphic=createTimelineGraphic(doc,waveformScale);
   const progressRail=element('div','audio-player__progress-rail'); progressRail.setAttribute('aria-hidden','true');
   seekArea.append(graphic.element,progressRail,seek);
   const times=element('div','audio-player__times'); const elapsed=element('span'); const duration=element('span'); times.append(elapsed,duration); timeline.append(progress,seekArea,times); main.append(timeline);
