@@ -187,7 +187,18 @@ function asException(error) {
 }
 /** @param {unknown} error @returns {PlaybackFailure} */
 function playFailure(error) {
-  const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+  let name;
+  try {
+    // A media element from another window uses its own exception constructors.
+    if (error instanceof Error || error instanceof DOMException) name = error.name;
+    else if (error && typeof error === 'object' && 'name' in error) {
+      const tag = Object.prototype.toString.call(error);
+      if (tag === '[object Error]' || tag === '[object DOMException]') name = error.name;
+    }
+  } catch {
+    // A broken rejection reason must not leave the play request pending.
+    return nativeFailure(0);
+  }
   if (name === 'NotAllowedError') return Object.freeze({code:'not-allowed',message:'Playback requires permission or a user gesture',recoverable:true});
   if (name === 'NotSupportedError') return nativeFailure(4);
   if (name === 'AbortError') return nativeFailure(1);

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
 import { AudioPlayer } from '../src/player.js';
@@ -1414,4 +1415,29 @@ test('failed native registration releases the source and previously installed li
   media.fire('loadedmetadata');
   media.fire('canplay');
   assert.equal(reads, 0);
+});
+
+test('a play rejection with an unreadable name settles as unknown and permits retry', async () => {
+  const { player, media } = setup();
+  const reason = Object.defineProperty(new Error(), 'name', { get() { throw Error('unreadable'); } });
+  try {
+    const result = player.play().catch(error => error.name);
+    media.plays[0].reject(reason);
+    await flush();
+    assert.equal(player.state.playPending, false);
+    assert.equal(await result, 'OperationError');
+    assert.equal(player.state.error.code, 'unknown');
+    await start(player, media);
+    assert.equal(player.state.status, 'playing');
+  } finally { player.destroy(); }
+});
+
+test('playback failures keep their classification across realms', async () => {
+  const { player, media } = setup();
+  try {
+    const pending = player.play();
+    media.plays[0].reject(runInNewContext("Object.assign(new Error(), { name: 'NotAllowedError' })"));
+    await assert.rejects(pending, { name: 'NotAllowedError' });
+    assert.equal(player.state.error.code, 'not-allowed');
+  } finally { player.destroy(); }
 });
