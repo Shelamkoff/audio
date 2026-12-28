@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
 import { AudioPlayer } from '../src/player.js';
 import { createAudioPlayer } from '../src/index.js';
@@ -1384,6 +1385,7 @@ test('destroy finishes releasing the native source and subscriptions after a cle
   });
 
   assert.throws(() => player.destroy(), error => error === failure);
+  assert.equal(getEventListeners(media, 'volumechange').length, 0);
   assert.equal(media.src, '');
   assert.equal(media.paused, true);
   assert.ok(removals.mock.calls.some(call => call.arguments[0] === 'volumechange'));
@@ -1404,6 +1406,8 @@ test('failed native registration releases the source and previously installed li
   assert.throws(() => new AudioPlayer(media, () => 'https://example.test/', {
     playlist: list('a'),
   }), error => error === failure);
+  assert.equal(getEventListeners(media, 'loadedmetadata').length, 0);
+  assert.equal(getEventListeners(media, 'canplay').length, 0);
   assert.equal(media.src, '');
   let reads = 0;
   Object.defineProperty(media, 'readyState', { get() { reads++; return 1; } });
