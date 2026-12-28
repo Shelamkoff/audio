@@ -639,7 +639,12 @@ export class AudioPlayer {
     const media=this.#audio(); numberIn(value,.5,2,'playback rate');
     const before=media.playbackRate, defaultBefore=media.defaultPlaybackRate;
     try { media.defaultPlaybackRate=value; media.playbackRate=value; if(media.playbackRate !== value || media.defaultPlaybackRate !== value) throw new Error(); }
-    catch { try { media.defaultPlaybackRate=defaultBefore; media.playbackRate=before; } catch { /* native limitation */ } throw failure('NotSupportedError','Playback rate cannot be changed'); }
+    catch {
+      // The native setters can fail independently, including during rollback.
+      try { media.defaultPlaybackRate=defaultBefore; } catch { /* native limitation */ }
+      try { media.playbackRate=before; } catch { /* native limitation */ }
+      throw failure('NotSupportedError','Playback rate cannot be changed');
+    }
   }
   /** @param {number} value */
   setPlaybackRate(value) { this.#audio(); try { this.#setRate(value); } finally { this.#emit(); } }

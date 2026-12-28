@@ -1482,3 +1482,20 @@ test('a mute setter that changes the native setting before throwing still publis
   assert.deepEqual(updates, [true]);
   player.destroy();
 });
+
+test('a failed default rate rollback does not strand a partially accepted playback rate', () => {
+  const {player,media}=setup();
+  let active=1, fallback=1;
+  Object.defineProperties(media,{
+    defaultPlaybackRate:{get:()=>fallback,set:value=>{
+      if(value===1)throw new Error('default locked');
+      fallback=value;
+    }},
+    playbackRate:{get:()=>active,set:value=>{active=value===1.5?1.4:value;}}
+  });
+  try {
+    assert.throws(()=>player.setPlaybackRate(1.5),{name:'NotSupportedError'});
+    assert.equal(media.playbackRate,1);
+    assert.equal(player.state.playbackRate,1);
+  } finally {player.destroy();}
+});
