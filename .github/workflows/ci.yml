@@ -67,7 +67,9 @@ jobs:
           - os: ubuntu-26.04
             browser: webkit
             mode: headless
-          - os: macos-15
+          # Keep the macOS 15 WebKit suite on the standard Intel pool.
+          # The arm64 queue can expire before a runner starts the job.
+          - os: macos-15-intel
             browser: webkit
             mode: headless
           # Playwright's Linux launcher selects WPE in headless mode and GTK
