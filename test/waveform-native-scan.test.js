@@ -1,3 +1,4 @@
+import { settleFixture } from '../scripts/media-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {loadAudioWaveform,createWaveformPeaks} from '../src/index.js';
@@ -29,7 +30,7 @@ test('cooperative decoded PCM scan agrees exactly with synchronous bins',async t
   globalThis.OfflineAudioContext=class{async decodeAudioData(){return decoded(channels);}};
   for(const bins of [1,97,512]){
     const before=yields;
-    const result=await loadAudioWaveform(new Blob(['encoded']),{bins,timeoutMs:null});
+    const result=await settleFixture(loadAudioWaveform(new Blob(['encoded']),{bins,timeoutMs:null}));
     assert.deepEqual(result,createWaveformPeaks(channels,bins));
     assert.ok(Object.isFrozen(result));assert.equal(yields-before,2);
   }

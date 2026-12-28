@@ -162,6 +162,8 @@ try {
   }
   const tests=readdirSync(join(root,'test')).filter(name=>name.endsWith('.test.js')).sort();
   if(!tests.length)throw Error('No core tests found');
+  mkdirSync(join(workspace,'scripts'));
+  copyFileSync(join(root,'scripts','media-fixture.mjs'),join(workspace,'scripts','media-fixture.mjs'));
   for(const name of tests)copyFileSync(join(root,'test',name),join(workspace,'test',name));
   const args=['--test','--test-reporter=tap',...tests.map(name=>join('test',name))];
   const env={...process.env};delete env.NODE_V8_COVERAGE;delete env.NODE_OPTIONS;

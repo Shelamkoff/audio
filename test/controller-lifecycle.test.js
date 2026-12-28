@@ -149,6 +149,8 @@ test('large reentrant notification batches preserve order and late subscription 
   assert.equal(received.length,count+1);
   assert.equal(received[0],.8);
   for(let i=0;i<count;i++)assert.equal(received[i+1],i%2===0?.2:.3);
+  // A broken boundary can deliver all 20,000 snapshots. Report the count first.
+  assert.equal(late.length,1);
   assert.deepEqual(late,[.3]);
   player.destroy();
 });

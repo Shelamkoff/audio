@@ -1,3 +1,4 @@
+import { settleFixture } from '../scripts/media-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {loadAudioWaveform} from '../src/index.js';
@@ -34,7 +35,7 @@ function samples(bits,values,code=1){
   }
   return bytes;
 }
-const pcm=(bytes,options={})=>loadAudioWaveform(new Blob([bytes]),{mode:'pcm-wav',timeoutMs:null,...options});
+const pcm=(bytes,options={})=>settleFixture(loadAudioWaveform(new Blob([bytes]),{mode:'pcm-wav',timeoutMs:null,...options}));
 
 test('direct bounded PCM mode supports integer widths, float clipping, channels, padding and bins',async t=>{
   const previous=globalThis.OfflineAudioContext;

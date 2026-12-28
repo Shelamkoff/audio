@@ -905,7 +905,9 @@ test('explicit play supersedes a pending attempt whose native resource has alrea
       player.destroy();
       // Always release the simulated native requests, including on failure.
       for(const attempt of media.plays)attempt.resolve();
-      await Promise.all([superseded,retryResult]);
+      // A broken retry can orphan the first promise. Drain the native
+      // reactions without waiting forever for an unreachable resolver.
+      await flush();
     }
   }
 });

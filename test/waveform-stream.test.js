@@ -1,3 +1,4 @@
+import { settleFixture } from '../scripts/media-fixture.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadAudioWaveform } from '../src/index.js';
@@ -6,7 +7,7 @@ import { loadAudioWaveform } from '../src/index.js';
 // machinery. Deadline behavior has separate deterministic timer tests.
 function loadWithoutDeadline(source,options={}){
   if(!options||typeof options!=='object'||Array.isArray(options))return loadAudioWaveform(source,options);
-  return loadAudioWaveform(source,{timeoutMs:null,...options});
+  return settleFixture(loadAudioWaveform(source,{timeoutMs:null,...options}));
 }
 
 function environment(t,fetcher,decode) {
@@ -31,7 +32,7 @@ test('aborting a stalled response read cancels the stream and settles promptly',
   const abort=new AbortController();
   const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const observed=pending.then(()=> 'resolved',error=>error.name);
-  await reading;
+  await settleFixture(reading);
   assert.equal(body.locked,true,'the loader must own a pending read before abort');
   abort.abort();
   // Release the mutant's pending read even if cancellation was ineffective.
@@ -202,7 +203,7 @@ test('a queued stream failure does not replace the caller abort reason',async t=
   const abort=new AbortController(),reason=new Error('caller canceled read');
   const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const rejected=assert.rejects(pending,error=>error===reason);
-  await reading;
+  await settleFixture(reading);
   assert.equal(body.locked,true);
   controller.error(new TypeError('native read failed'));
   abort.abort(reason);
@@ -221,7 +222,7 @@ test('a stream failure without cancellation is propagated unchanged and releases
   const abort=new AbortController(),reason=new TypeError('native stream failed');
   const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const rejected=assert.rejects(pending,error=>error===reason);
-  await reading;
+  await settleFixture(reading);
   assert.equal(body.locked,true);
   controller.error(reason);
   await rejected;
@@ -230,10 +231,11 @@ test('a stream failure without cancellation is propagated unchanged and releases
 });
 
 test('canceling an in-flight read does not await a stalled stream cancel algorithm',async t=>{
-  let started,finishCancel,canceled=0;
+  let started,finishCancel,controller,canceled=0;
   const reading=new Promise(resolve=>{started=resolve;});
   const cancellation=new Promise(resolve=>{finishCancel=resolve;});
   const body=new ReadableStream({
+    start(c){controller=c;},
     pull(){started();return new Promise(()=>{});},
     cancel(){canceled++;return cancellation;}
   },{highWaterMark:0});
@@ -241,12 +243,14 @@ test('canceling an in-flight read does not await a stalled stream cancel algorit
   const abort=new AbortController(),reason=new Error('cancel stalled stream');
   const pending=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal});
   const observed=pending.then(()=>null,error=>error);
-  await reading;
+  await settleFixture(reading);
   abort.abort(reason);
   let timer;
   const result=await Promise.race([observed,new Promise(resolve=>{timer=setTimeout(()=>resolve('timeout'),100);})]);
   clearTimeout(timer);
   finishCancel();
+  // If the loader never called cancel(), unblock the outstanding read.
+  if(result==='timeout' && !canceled)controller.close();
   await observed;
   assert.equal(result,reason);
   assert.equal(canceled,1);
@@ -277,7 +281,7 @@ test('synthetic abort cannot truncate a partially collected response or consume 
     const observed=loadWithoutDeadline('https://example.test/a.wav',{signal:abort.signal})
       .then(value=>{outcome={value};},error=>{outcome={error};});
     try{
-      await reading;
+      await settleFixture(reading);
       abort.signal.dispatchEvent(new Event('abort'));
       await new Promise(resolve=>setImmediate(resolve));
       assert.equal(abort.signal.aborted,false);

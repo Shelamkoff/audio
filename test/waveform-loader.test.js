@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { settleFixture } from '../scripts/media-fixture.mjs';
 import assert from 'node:assert/strict';
 import { AudioPlayer } from '../src/player.js';
 import { Playlist, loadAudioWaveform, bindAudioWaveforms } from '../src/index.js';
@@ -271,7 +272,7 @@ test('queued fetch, Blob read and decode failures preserve the authoritative abo
         };
         const pending=loadWithoutDeadline(stage==='fetch'?'https://example.test/voice.wav':new Blob(['encoded']),{signal:abort.signal});
         const rejected=assert.rejects(pending,error=>error===(cancel?reason:nativeError),stage+' cancellation='+cancel);
-        await started.promise;
+        await settleFixture(started.promise);
         // The native rejection wins the wrapper's first reaction, but the
         // signal becomes aborted before the public async continuation.
         operation.reject(nativeError);
@@ -298,7 +299,8 @@ async function verifyAbortDelivery(legacy){
     const operation=defer(),started=defer(),abort=new AbortController();
     const reason=new Error('real cancellation of '+stage);
     if(!legacy)abort.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
-    const native=()=>{started.resolve();return operation.promise;};
+    let called=false;
+    const native=()=>{called=true;started.resolve();return operation.promise;};
     let outcome,observed;
     try{
       globalThis.fetch=stage==='fetch'?native:previousFetch;
@@ -306,7 +308,7 @@ async function verifyAbortDelivery(legacy){
       globalThis.OfflineAudioContext=class{decodeAudioData(){assert.equal(stage,'decode');return native();}};
       const request=loadWithoutDeadline(stage==='fetch'?'https://example.test/a.wav':new Blob(['encoded']),{signal:abort.signal});
       observed=request.then(value=>{outcome={value};},error=>{outcome={error};});
-      await started.promise;
+      await settleFixture(started.promise);
       abort.signal.dispatchEvent(new Event('abort'));
       await tick();
       assert.equal(abort.signal.aborted,false);
@@ -315,7 +317,7 @@ async function verifyAbortDelivery(legacy){
       await tick();
       assert.equal(outcome?.error,reason,stage+' real cancellation must still settle');
     }finally{
-      abort.abort(reason);operation.reject(Error('late native failure'));
+      abort.abort(reason);if(called)operation.reject(Error('late native failure'));
       await observed;await tick();
       globalThis.fetch=previousFetch;
       Blob.prototype.arrayBuffer=previousRead;
@@ -485,7 +487,7 @@ test('cancellation wins at the public waveform settlement boundary after a succe
           }});
         }
       };
-      await assert.rejects(loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal,timeoutMs}),error=>error===reason,
+      await assert.rejects(settleFixture(loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal,timeoutMs})),error=>error===reason,
         'cancellation must win, timeout='+timeoutMs+', delay='+delay+', failure='+failure);
       assert.equal(controller.signal.aborted,true);
     }
@@ -493,11 +495,11 @@ test('cancellation wins at the public waveform settlement boundary after a succe
     globalThis.OfflineAudioContext=class{
       decodeAudioData(){return Promise.resolve({duration:1,length:1,numberOfChannels:1,getChannelData(){throw nativeError;}});}
     };
-    for(const timeoutMs of [null,1000])await assert.rejects(loadAudioWaveform(new Blob(['encoded']),{timeoutMs}),error=>error===nativeError);
+    for(const timeoutMs of [null,1000])await assert.rejects(settleFixture(loadAudioWaveform(new Blob(['encoded']),{timeoutMs})),error=>error===nativeError);
     globalThis.OfflineAudioContext=class{
       decodeAudioData(){return Promise.resolve({duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)});}
     };
-    for(const timeoutMs of [null,1000])assert.deepEqual(await loadAudioWaveform(new Blob(['encoded']),{timeoutMs}),[.5]);
+    for(const timeoutMs of [null,1000])assert.deepEqual(await settleFixture(loadAudioWaveform(new Blob(['encoded']),{timeoutMs})),[.5]);
   }finally{
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
   }
@@ -511,21 +513,23 @@ test('legacy blocked abort delivery cannot publish a result or replace the calle
       const controller=new AbortController(),reason=Error('blocked caller abort');
       controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
       const operation=defer(),started=defer();
+      let called=false;
       const nativeError=Error('superseded decoder failure');
       globalThis.OfflineAudioContext=class{
-        decodeAudioData(){started.resolve();return operation.promise;}
+        decodeAudioData(){called=true;started.resolve();return operation.promise;}
       };
       const request=loadAudioWaveform(new Blob(['encoded']),{signal:controller.signal,timeoutMs:1000})
         .then(value=>({value}),error=>({error}));
       try{
-        await started.promise;
+        await settleFixture(started.promise);
         controller.abort(reason);
         if(failure)operation.reject(nativeError);
         else operation.resolve({duration:1,length:1,numberOfChannels:1,getChannelData:()=>Float32Array.of(.5)});
         const result=await deadlineOutcome(request);
         assert.equal(result.error,reason,'blocked abort must win after decoder settlement, failure='+failure);
       }finally{
-        operation.reject(nativeError);await request;
+        if(called)operation.reject(nativeError);
+        await settleFixture(request);
       }
     }
   }finally{
@@ -568,7 +572,7 @@ test('legacy deadline preserves an earlier blocked caller abort and an earlier d
         assert.equal(timers.size,0);
       }finally{
         controller.abort(reason);
-        operation.reject(Error('late network failure'));
+        if(effective)operation.reject(Error('late network failure'));
         for(const timer of [...timers.values()])timer.callback();
         await request;await tick();
       }
@@ -596,13 +600,13 @@ test('waveform options preserve inherited and nonenumerable safety limits and st
         ?Object.assign(Object.create({[key]:value}),{timeoutMs:null})
         :Object.defineProperty({timeoutMs:null},key,{value});
       let before=decodes;
-      await assert.rejects(loadAudioWaveform(source,options('maxBytes',1)),RangeError);
-      await assert.rejects(loadAudioWaveform(source,options('mode','pcm-wav')),{name:'EncodingError'});
+      await assert.rejects(settleFixture(loadAudioWaveform(source,options('maxBytes',1))),RangeError);
+      await assert.rejects(settleFixture(loadAudioWaveform(source,options('mode','pcm-wav'))),{name:'EncodingError'});
       await assert.rejects(loadAudioWaveform(source,options('mode','invalid')),TypeError);
       assert.equal(decodes,before,'limits and strict mode must not enter the native decoder');
-      await assert.rejects(loadAudioWaveform(source,options('maxDuration',.5)),RangeError);
-      await assert.rejects(loadAudioWaveform(source,options('maxSamples',2)),RangeError);
-      assert.deepEqual(await loadAudioWaveform(source,options('bins',1)),[.75]);
+      await assert.rejects(settleFixture(loadAudioWaveform(source,options('maxDuration',.5))),RangeError);
+      await assert.rejects(settleFixture(loadAudioWaveform(source,options('maxSamples',2))),RangeError);
+      assert.deepEqual(await settleFixture(loadAudioWaveform(source,options('bins',1))),[.75]);
       assert.equal(decodes,before+3);
     }
     const accessed=[];
@@ -612,7 +616,7 @@ test('waveform options preserve inherited and nonenumerable safety limits and st
       maxBytes:{get(){accessed.push('maxBytes');return source.size;}},
       unrelated:{enumerable:true,get(){assert.fail('an unrelated option must not be evaluated');}}
     });
-    assert.deepEqual(await loadAudioWaveform(source,settings),[.25,.75]);
+    assert.deepEqual(await settleFixture(loadAudioWaveform(source,settings)),[.25,.75]);
     assert.deepEqual(accessed,['bins','maxBytes'],'each documented accessor is read once');
   }finally{
     if(previousDecoder===undefined)delete globalThis.OfflineAudioContext;else globalThis.OfflineAudioContext=previousDecoder;
