@@ -16,6 +16,20 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{active:boolean,preview(seconds:number):void,commit():Promise<void>,cancel():Promise<void>}>} ScrubSession */
 
 const mediaEvents = ['loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','timeupdate','progress','seeking','seeked','volumechange','ratechange','emptied'];
+/** @param {AudioPlayerOptions['onListenerError']} handler @param {unknown} reason */
+function reportListenerError(handler, reason) {
+  try {
+    const result = handler?.(reason);
+    if (result !== undefined) void Promise.resolve(result).catch(() => {});
+  } catch { /* Error reporting must not interrupt delivery. */ }
+}
+
+/** Observe async results without retaining the subscription or player.
+ * @param {unknown} result @param {AudioPlayerOptions['onListenerError']} handler */
+function observeListener(result, handler) {
+  if (result !== undefined) void Promise.resolve(result).catch(error => reportListenerError(handler, error));
+}
+
 /** @type {readonly TimeRange[]} */
 const emptyRanges = Object.freeze([]);
 // Some native mixers quantize volume. Accept at most 0.005 percentage
@@ -345,7 +359,8 @@ export class AudioPlayer {
           // Subscribers start after the snapshot that existed at registration,
           // including snapshots queued by a reentrant command.
           if (revision<=subscription.after || !this.#listeners.has(key)) continue;
-          try { subscription.listener(state); } catch (error) { try { this.#onListenerError?.(error); } catch { /* isolate */ } }
+          try { observeListener(subscription.listener(state), this.#onListenerError); }
+          catch (error) { reportListenerError(this.#onListenerError, error); }
         }
         if (state.status === 'destroyed') {
           for(const key of this.#listeners.keys())key.remove=null;

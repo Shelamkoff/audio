@@ -1355,3 +1355,19 @@ test('native error, rejected play and explicit cancellation still take precedenc
     }finally{player.destroy();}
   }
 });
+
+test('async subscriber failures reach the error handler without delaying delivery or leaking rejections', async () => {
+  const failure = Error('async listener');
+  const errors = [], delivered = [];
+  const { player } = setup(undefined, { async onListenerError(error) {
+    errors.push(error);
+    throw Error('async reporter');
+  } });
+  player.subscribe(async () => { throw failure; });
+  player.subscribe(state => delivered.push(state.volume));
+  player.setVolume(.5);
+  assert.deepEqual(delivered, [.5]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(errors, [failure]);
+  player.destroy();
+});
