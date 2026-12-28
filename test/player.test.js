@@ -30,6 +30,84 @@ const setup = (playlist = list('a', 'b', 'c'), options = {}) => {
 const start = async (player, media) => { const p = player.play(); media.plays.at(-1).resolve(); await p; };
 const flush = () => Promise.resolve();
 
+test('seekable is never queried before metadata, including on reload and early commands', async () => {
+  const media = new Media();
+  let current = ranges();
+  let earlyReads = 0;
+  Object.defineProperty(media, 'seekable', {
+    get() { if (this.readyState === 0) earlyReads++; return current; },
+    set(value) { current = value; }
+  });
+  const player = new AudioPlayer(media, () => 'https://example.test/', { playlist: list('a', 'b') });
+  for (const id of ['a', 'b']) {
+    assert.equal(player.state.currentTrack.id, id);
+    media.fire('progress');
+    assert.deepEqual(player.state.seekable, []);
+    assert.throws(() => player.seek(1), { name: 'InvalidStateError' });
+    assert.throws(() => player.beginScrub(), { name: 'InvalidStateError' });
+    player.stop();
+    media.readyState = 1;
+    media.duration = 10;
+    media.seekable = ranges([0, 10]);
+    media.fire('loadedmetadata');
+    assert.deepEqual(player.state.seekable, [{ start: 0, end: 10 }]);
+    player.seek(3);
+    assert.equal(media.currentTime, 3);
+    if (id === 'a') await player.next();
+  }
+  assert.equal(earlyReads, 0);
+  player.destroy();
+});
+
+test('native played progress can confirm a stalled resume before play settles at EOF', async () => {
+  const { player, media } = setup();
+  media.ready(4);
+  player.seek(2.5);
+  const resumed = player.play();
+  media.readyState = 2;
+  media.fire('waiting');
+  const advance = time => {
+    media.currentTime = time;
+    media.played = ranges([0, .3], [2.5, time]);
+    media.fire('timeupdate');
+  };
+  advance(2.7);
+  assert.equal(player.state.playPending, true);
+  advance(3);
+  assert.equal(player.state.playPending, false);
+  await resumed;
+  assert.equal(player.state.status, 'playing');
+  assert.equal(player.state.buffering, false);
+  player.pause();
+  media.plays[0].resolve();
+  await flush();
+  assert.equal(player.state.status, 'paused');
+  player.destroy();
+});
+
+test('a seek, a clock jump or an old played range cannot settle a pending command', async () => {
+  const { player, media } = setup();
+  media.ready(10);
+  const pending = player.play();
+  media.readyState = 2;
+  media.fire('waiting');
+  media.played = ranges([0, 3]);
+  media.currentTime = 1; media.fire('timeupdate');
+  media.currentTime = 2; media.fire('timeupdate');
+  assert.equal(player.state.playPending, true);
+  media.seeking = true; media.fire('seeking');
+  media.played = ranges([0, 4]);
+  media.currentTime = 4; media.fire('timeupdate');
+  media.seeking = false; media.fire('seeked');
+  media.currentTime = 5; media.played = ranges([0, 5]); media.fire('timeupdate');
+  assert.equal(player.state.playPending, true);
+  media.currentTime = 7; media.played = ranges([0, 5], [6, 7]); media.fire('timeupdate');
+  assert.equal(player.state.playPending, true);
+  player.pause();
+  await assert.rejects(pending, { name: 'AbortError' });
+  player.destroy();
+});
+
 test('empty and initialized state, no implicit play', async () => {
   const { player, media } = setup(list());
   assert.equal(player.state.status, 'empty');

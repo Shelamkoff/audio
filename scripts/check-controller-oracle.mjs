@@ -218,7 +218,9 @@ try{
               break;
             case 24:
               if(before.currentTrack&&!media.error){
-                media.seekable=ranges(random()%2?[]:[[2,5],[8,11]]);media.fire('progress');
+                // Progress can precede metadata. At HAVE_NOTHING there is no seekable timeline.
+                media.seekable=ranges(random()%2 || media.readyState===0 ? [] : [[2,5],[8,11]]);
+                media.fire('progress');
               }
               break;
           }

@@ -27,7 +27,8 @@ FORMATS = (
     ('wav', 'audio/wav', 'audio/wav', None),
     ('mp3', 'audio/mpeg', 'audio/mpeg', ['-c:a', 'libmp3lame', '-b:a', '128k']),
     ('m4a', 'audio/mp4', 'audio/mp4; codecs="mp4a.40.2"', ['-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart']),
-    ('ogg', 'audio/ogg', 'audio/ogg; codecs="opus"', ['-c:a', 'libopus', '-b:a', '96k']),
+    # Keep page granularity finer than the 200 ms seek tolerance.
+    ('ogg', 'audio/ogg', 'audio/ogg; codecs="opus"', ['-c:a', 'libopus', '-b:a', '96k', '-page_duration', '100000']),
     ('flac', 'audio/flac', 'audio/flac', ['-c:a', 'flac']),
 )
 BOOT = r'''async ({files, bytes, mime, transport, path})=>{
@@ -40,7 +41,9 @@ BOOT = r'''async ({files, bytes, mime, transport, path})=>{
   for(const url of Object.values(urls))URL.revokeObjectURL(url);
   const src=transport==='blob'?URL.createObjectURL(new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],{type:mime})):new URL(path,location.href).href;
   window.fixtureSource=src;window.fixtureIsBlob=transport==='blob';
-  window.player=createAudioPlayer({playlist:new Playlist([{id:'fixture',src}])});
+  // This matrix requires a seekable four-second timeline before play.
+  // Ogg duration depends on the final granule, beyond a metadata-only read.
+  window.player=createAudioPlayer({preload:'auto',playlist:new Playlist([{id:'fixture',src}])});
   window.loadAudioWaveform=loadAudioWaveform;
   window.playError=null;
   const button=document.createElement('button');button.id='play';button.textContent='Play';

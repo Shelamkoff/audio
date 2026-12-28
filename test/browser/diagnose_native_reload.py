@@ -44,7 +44,7 @@ with serve_wav(fixture.getvalue()) as base, sync_playwright() as playwright:
             paused:media.paused,ended:media.ended,seeking:media.seeking,
             readyState:media.readyState,networkState:media.networkState,
             error:media.error?{code:media.error.code,message:media.error.message}:null,
-            seekable:Array.from({length:media.seekable.length},(_,i)=>[media.seekable.start(i),media.seekable.end(i)]),
+            seekable:media.readyState===0?null:Array.from({length:media.seekable.length},(_,i)=>[media.seekable.start(i),media.seekable.end(i)]),
             buffered:Array.from({length:media.buffered.length},(_,i)=>[media.buffered.start(i),media.buffered.end(i)])});
           for(const name of ['loadstart','loadedmetadata','durationchange','canplay','playing',
             'seeking','seeked','waiting','pause','ended','error','emptied']){

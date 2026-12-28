@@ -33,7 +33,7 @@ with sync_playwright() as playwright:
       window.nativeSnapshot=()=>{const m=window.observedMedia;if(!m)return null;
         return {time:m.currentTime,duration:m.duration,paused:m.paused,ended:m.ended,seeking:m.seeking,
           readyState:m.readyState,networkState:m.networkState,error:m.error?.code,
-          seekable:Array.from({length:m.seekable.length},(_,i)=>[m.seekable.start(i),m.seekable.end(i)]),
+          seekable:m.readyState===0?null:Array.from({length:m.seekable.length},(_,i)=>[m.seekable.start(i),m.seekable.end(i)]),
           buffered:Array.from({length:m.buffered.length},(_,i)=>[m.buffered.start(i),m.buffered.end(i)])};};
       Object.defineProperty(HTMLMediaElement.prototype,'currentTime',{...time,set(value){
         if(this===window.observedMedia)seekWrites.push(value);return time.set.call(this,value);

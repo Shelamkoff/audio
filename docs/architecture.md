@@ -184,6 +184,34 @@ The task yield during fragmented response collection owns its timer. When cancel
 
 ## Cross-version Linux media backend verification
 
+### Native timeline reads
+
+Wait for at least HAVE_METADATA (readyState 1) before reading the native
+seekable property on each load, including during progress and emptied
+events. In Linux WebKit 27.2 an early query can cache the current position
+(0) as the duration of a finite resource. On the same ten-second WAV,
+deferring that read preserves the duration and full seek range. This
+applies to diagnostic event listeners too. Before metadata they record
+null for the unobserved ranges. The public snapshot exposes no seekable
+ranges until the browser has metadata. No duration is estimated.
+
+After a seek, a native pipeline can play the remaining samples but defer
+both the playing event and its play promise until the end. When a pending
+request has received waiting and remains at HAVE_CURRENT_DATA, two
+timeupdate events must demonstrate a moving playhead and a growing native
+played interval before the request can also be confirmed this way. A
+seek, pause, source change or another wait invalidates prior evidence.
+No timer, user-agent branch or guessed playback position is used.
+
+The generated format matrix requests auto preload because its checks
+require the whole duration before the first play. Ogg stores the final
+granule at the end of the stream. Its fixture uses 100 ms pages so a
+page-aligned backend can satisfy the existing 200 ms seek tolerance.
+The player still defaults to metadata preload. The view and network tests
+continue to exercise that default.
+
+### Test environments
+
 The WebKit CI matrix includes both Ubuntu 24.04 and Ubuntu 26.04 alongside macOS. Ubuntu 26.04 provides the GStreamer 1.28 series, whereas the previously observed Ubuntu 24.04 runs used 1.24.2. The upstream WebKit implementation selects its regular playback pipeline partly according to the installed GStreamer version. This motivates an independent environment comparison, not a proven diagnosis or workaround for the installed Playwright browser. Both Linux jobs run identical integration assertions and native diagnostics; neither may override or waive a failure in the other. The jobs log OS, Playwright and GStreamer versions and available playback pipeline factories. No user-agent branching, fabricated media metadata, altered playback semantics or downgraded test assertions are introduced.
 
 References: https://docs.webkit.org/Ports/WebKitGTK%20and%20WPE%20WebKit/Multimedia.html ; https://github.com/actions/runner-images/issues/14747 ; https://packages.ubuntu.com/resolute/gstreamer1.0-tools ; https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp

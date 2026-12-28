@@ -71,7 +71,7 @@ with sync_playwright() as playwright:
                         readyState:media.readyState,networkState:media.networkState,
                         paused:media.paused,ended:media.ended,seeking:media.seeking,
                         error:media.error?{code:media.error.code,message:media.error.message}:null,
-                        seekable:Array.from({length:media.seekable.length},(_,i)=>[media.seekable.start(i),media.seekable.end(i)])});
+                        seekable:media.readyState===0?null:Array.from({length:media.seekable.length},(_,i)=>[media.seekable.start(i),media.seekable.end(i)])});
                       for(const event of ['loadstart','loadedmetadata','durationchange','canplay','playing','pause','seeking','seeked','ended','error']){
                         media.addEventListener(event,()=>{if(trace.length<32)trace.push({event,...snapshot()});});
                       }

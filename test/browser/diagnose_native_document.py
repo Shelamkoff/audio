@@ -22,7 +22,7 @@ BOOT = r'''({transport,bytes})=>{
   const snapshot=()=>({duration:Number.isFinite(media.duration)?media.duration:null,
     time:media.currentTime,paused:media.paused,ended:media.ended,
     readyState:media.readyState,networkState:media.networkState,
-    seekable:Array.from({length:media.seekable.length},(_,i)=>[media.seekable.start(i),media.seekable.end(i)]),
+    seekable:media.readyState===0?null:Array.from({length:media.seekable.length},(_,i)=>[media.seekable.start(i),media.seekable.end(i)]),
     error:media.error?{code:media.error.code,message:media.error.message}:null});
   window.media=media;window.snapshot=snapshot;window.trace=trace;window.rejected=null;
   for(const name of ['loadstart','loadedmetadata','durationchange','canplay','playing','pause','seeking','seeked','ended','error']){

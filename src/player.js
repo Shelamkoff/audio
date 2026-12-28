@@ -10,7 +10,7 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentArtwork:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(state:PlayerState)=>void} Listener */
 /** @typedef {{settle:((error?:PlaybackFailure)=>void)|null}} NativePlayReaction */
-/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,reaction:NativePlayReaction}} Attempt */
+/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,reaction:NativePlayReaction,progress?:{position:number,end:number}}} Attempt */
 /** @typedef {{time:number,resume:boolean,actions:{preview:(seconds:number)=>void,finish:(commit:boolean)=>Promise<void>}|null}} Scrub */
 /** @typedef {{remove:(()=>void)|null}} SubscriptionKey */
 /** @typedef {Readonly<{active:boolean,preview(seconds:number):void,commit():Promise<void>,cancel():Promise<void>}>} ScrubSession */
@@ -99,6 +99,15 @@ function readRanges(native, previous) {
   return count===previous.length?previous:Object.freeze(previous.slice(0,count));
 }
 /**
+ * Querying seekable at HAVE_NOTHING can make WebKit/GStreamer cache a
+ * zero duration for the whole resource. Wait for metadata on every load.
+ * @param {HTMLAudioElement} media
+ * @returns {TimeRanges|null}
+ */
+function seekableRanges(media) {
+  return media.readyState === 0 ? null : media.seekable;
+}
+/**
  * A native backend can report zero duration while exposing a positive
  * position or seekable range (observed with WebKit/GStreamer). This is
  * contradictory metadata, not proof that the recording has ended.
@@ -109,8 +118,32 @@ function readRanges(native, previous) {
 function effectiveDuration(media) {
   const duration=media.duration;
   if(duration!==0)return duration;
-  const ranges=media.seekable;
+  const ranges=seekableRanges(media);
+  if(!ranges)return NaN;
   return media.currentTime>0 || (ranges.length>0 && ranges.end(ranges.length-1)>0) ? NaN : duration;
+}
+/**
+ * Some native pipelines resume after a seek but defer the playing event
+ * and play promise until EOF. Require two time updates with both a moving
+ * playhead and a growing native played range in the same interval.
+ * @param {HTMLAudioElement} media
+ * @param {Attempt} attempt
+ */
+function confirmedPlayback(media,attempt) {
+  const previous=attempt.progress;
+  delete attempt.progress;
+  if(media.paused || media.ended || media.seeking || media.readyState!==2)return false;
+  const position=media.currentTime;
+  const ranges=media.played;
+  if(!ranges || !Number.isFinite(position))return false;
+  for(let i=0;i<ranges.length;i++){
+    const start=ranges.start(i), end=ranges.end(i);
+    if(position<=start || position>end)continue;
+    attempt.progress={position,end};
+    return previous!==undefined && previous.position>=start &&
+      position>previous.position && end>previous.end;
+  }
+  return false;
 }
 /** @param {number} code @returns {PlaybackFailure} */
 function nativeFailure(code) {
@@ -276,7 +309,7 @@ export class AudioPlayer {
       if(this.#status==='ended' && !this.#intent && !media.ended)this.#status='paused';
       if(this.#buffering && (!this.#intent||media.paused||media.ended||media.readyState>=3))this.#buffering=false;
     }
-    const nativeSeekable=active?media.seekable:null;
+    const nativeSeekable=active?seekableRanges(media):null;
     // A native range can change before its progress/metadata notification
     // arrives. Every published snapshot must agree with the current range.
     if(this.#scrub){
@@ -447,11 +480,12 @@ export class AudioPlayer {
     const media = this.#audio(); if (this.#selected === null) return;
     this.#cancel(); media.pause();
     try {
-      if (this.#status !== 'error' && !media.error && media.seekable.length > 0) {
+      const ranges=seekableRanges(media);
+      if (this.#status !== 'error' && !media.error && ranges && ranges.length > 0) {
         // Cancellation and pause have already happened even if the native
         // position setter fails. Do not retain loading/playing on failure.
         if(this.#status!=='ended')this.#status='paused';
-        media.currentTime = media.seekable.start(0);
+        media.currentTime = ranges.start(0);
         this.#status = 'paused';
       } else this.#load(this.#selected);
     } finally { this.#emit(); }
@@ -459,8 +493,8 @@ export class AudioPlayer {
   /** @param {number} seconds @param {TimeRanges} [available] @returns {number} */
   #seekTarget(seconds,available) {
     const media = this.#audio(); numberIn(seconds,0,Number.MAX_VALUE,'seek time');
-    const ranges=available??media.seekable;
-    if (this.#selected === null || media.error || this.#status==='error' || ranges.length === 0) throw failure('InvalidStateError','Audio is not seekable');
+    const ranges=available??seekableRanges(media);
+    if (this.#selected === null || media.error || this.#status==='error' || !ranges || ranges.length === 0) throw failure('InvalidStateError','Audio is not seekable');
     // Native TimeRanges are sorted and normalized. Clamp outside the entire
     // range before comparing distances so very large finite targets cannot
     // lose the distinction between different endpoints through subtraction.
@@ -503,8 +537,8 @@ export class AudioPlayer {
       preview(seconds){
         // A disappearing range or native failure invalidates the session
         // even when its corresponding native event is still queued.
-        const available=media.seekable;
-        if(media.error||available.length===0){player.#emit();return;}
+        const available=seekableRanges(media);
+        if(media.error||!available||available.length===0){player.#emit();return;}
         session.time=player.#seekTarget(seconds,available);player.#emit();
       },
       finish(commit){return player.#finishScrub(session,commit);}
@@ -518,8 +552,8 @@ export class AudioPlayer {
     this.#clearScrub();
     const media=this.#audio();
     try {
-      const available=media.seekable;
-      if(media.error||available.length===0)return;
+      const available=seekableRanges(media);
+      if(media.error||!available||available.length===0)return;
       const target=commit?this.#seekTarget(session.time,available):media.currentTime;
       const duration=effectiveDuration(media);
       if (commit) {
@@ -582,9 +616,9 @@ export class AudioPlayer {
     if (next !== null) {
       // Native play() rewinds an ended, fully seekable finite resource.
       // Preserve its metadata and buffer instead of reloading on repeat.
-      const ranges=media.seekable;
+      const ranges=seekableRanges(media);
       const reuse=next===this.#selected && Number.isFinite(media.duration) && media.duration>0 &&
-        ranges.length===1 && ranges.start(0)===0 && ranges.end(0)>=media.duration;
+        ranges!==null && ranges.length===1 && ranges.start(0)===0 && ranges.end(0)>=media.duration;
       if (!reuse) this.#load(next);
       void this.#start().catch(()=>{}); return;
     }
@@ -604,6 +638,16 @@ export class AudioPlayer {
     // repeat a failed resource on an ended event preceding its error event.
     if (media.error) {
       this.#emit();return;
+    }
+    const pending=this.#pending;
+    if(pending && this.#intent){
+      if(type==='waiting' || type==='seeking' || type==='seeked' || type==='pause' || type==='emptied'){
+        delete pending.progress;
+      } else if(type==='timeupdate' && this.#buffering && confirmedPlayback(media,pending)){
+        this.#buffering=false;
+        this.#settle(pending);
+        return;
+      }
     }
     if (type === 'ended' && media.ended && media.paused && this.#intent) {
       this.#completeEnd(media);return;
