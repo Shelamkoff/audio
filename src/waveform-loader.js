@@ -510,8 +510,17 @@ export function bindAudioWaveforms(player, options) {
     if(latest.currentTrack?.id!==track.id||latest.currentSource!==source||latest.currentTrack.waveform!==undefined)return;
     const controller=new AbortController();
     /** @type {Job} */ const current={id:track.id,source,reaction:{controller,settled:false,callbacks:null}};job=current;
+    let input=track;
     current.reaction.callbacks={
-      start(){return isCurrent(current)?load(track,controller.signal,source):null;},
+      start(){
+        // Metadata can change after scheduling without replacing the source.
+        // Keep the actual provider input for any later error notification.
+        if(!isCurrent(current))return null;
+        const track=player.state.currentTrack;
+        if(!track)return null;
+        input=track;
+        return load(track,controller.signal,source);
+      },
       publish(waveform){
         if (!isCurrent(current) || waveform===null) return;
         // Validation can invoke provider-defined accessors. Copy the peaks
@@ -523,7 +532,7 @@ export function bindAudioWaveforms(player, options) {
       report(error){
         if(!isCurrent(current)||!onError)return;
         // Reporting is independent of analysis and must not delay cleanup.
-        try { void Promise.resolve(onError(error,track)).catch(()=>{}); }
+        try { void Promise.resolve(onError(error,input)).catch(()=>{}); }
         catch { /* isolate synchronous reporting errors too */ }
       }
     };

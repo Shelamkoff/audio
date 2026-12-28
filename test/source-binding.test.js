@@ -116,3 +116,21 @@ test('resolved artwork changes notify views without reloading an unchanged audio
   }finally{player.destroy();}
   assert.equal(player.state.currentArtwork,null);
 });
+
+test('queued analysis starts with the latest track metadata and reports the same input on failure', async () => {
+  const { player } = fixture();
+  const inputs = [];
+  const off = bindAudioWaveforms(player, {
+    load(track) {
+      inputs.push(track);
+      throw new Error('unavailable');
+    },
+    onError(_, track) { inputs.push(track); }
+  });
+  try {
+    player.setPlaylist(player.state.playlist.withUpdatedTrack({ ...player.state.currentTrack, title: 'Updated' }));
+    const current = player.state.currentTrack;
+    await tick();
+    assert.deepEqual(inputs, [current, current]);
+  } finally { off(); player.destroy(); }
+});
