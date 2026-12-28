@@ -1371,3 +1371,43 @@ test('async subscriber failures reach the error handler without delaying deliver
   assert.deepEqual(errors, [failure]);
   player.destroy();
 });
+
+test('destroy finishes releasing the native source and subscriptions after a cleanup failure', t => {
+  const { player, media } = setup();
+  const states = [];
+  player.subscribe(state => states.push(state.status));
+  const failure = new Error('removal failed');
+  const remove = media.removeEventListener.bind(media);
+  const removals = t.mock.method(media, 'removeEventListener', (type, callback) => {
+    remove(type, callback);
+    if (type === 'loadedmetadata') throw failure;
+  });
+
+  assert.throws(() => player.destroy(), error => error === failure);
+  assert.equal(media.src, '');
+  assert.equal(media.paused, true);
+  assert.ok(removals.mock.calls.some(call => call.arguments[0] === 'volumechange'));
+  assert.equal(player.state.status, 'destroyed');
+  media.fire('volumechange');
+  player.destroy();
+  assert.deepEqual(states, ['destroyed']);
+});
+
+test('failed native registration releases the source and previously installed listeners', t => {
+  const media = new Media();
+  const failure = new Error('registration failed');
+  const add = media.addEventListener.bind(media);
+  t.mock.method(media, 'addEventListener', (type, callback) => {
+    add(type, callback);
+    if (type === 'canplay') throw failure;
+  });
+  assert.throws(() => new AudioPlayer(media, () => 'https://example.test/', {
+    playlist: list('a'),
+  }), error => error === failure);
+  assert.equal(media.src, '');
+  let reads = 0;
+  Object.defineProperty(media, 'readyState', { get() { reads++; return 1; } });
+  media.fire('loadedmetadata');
+  media.fire('canplay');
+  assert.equal(reads, 0);
+});

@@ -260,9 +260,15 @@ export class AudioPlayer {
     this.#order.setShuffle(shuffle, this.#selected);
     media.preload = preload; media.loop = false;
     this.#setVolume(volume); media.muted = muted; this.#setRate(playbackRate);
-    this.#load(this.#selected);
-    for (const event of mediaEvents) media.addEventListener(event, this.#handleEvent);
-    this.#emit();
+    try {
+      this.#load(this.#selected);
+      for (const event of mediaEvents) media.addEventListener(event, this.#handleEvent);
+      this.#emit();
+    } catch (error) {
+      try { this.#release(); }
+      catch (cleanup) { throw new AggregateError([error,cleanup],'Audio initialization and cleanup failed'); }
+      throw error;
+    }
   }
 
   /** @returns {HTMLAudioElement} */
@@ -672,14 +678,25 @@ export class AudioPlayer {
     this.#emit();
   }
 
-  destroy() {
+  destroy() { this.#release(); }
+
+  #release() {
     const media=this.#media; if (!media) return;
+    // Revoke native callbacks before cleanup can dispatch further events.
+    this.#media=null;
     this.#cancel();
-    for (const event of mediaEvents) media.removeEventListener(event,this.#handleEvent);
-    media.pause(); media.removeAttribute('src'); media.load();
-    this.#media=null; this.#playlist=new Playlist(); this.#urls.clear(); this.#selected=null;
+    const errors=[];
+    for (const event of mediaEvents) {
+      try { media.removeEventListener(event,this.#handleEvent); } catch (error) { errors.push(error); }
+    }
+    try { media.pause(); } catch (error) { errors.push(error); }
+    try { media.removeAttribute('src'); } catch (error) { errors.push(error); }
+    try { media.load(); } catch (error) { errors.push(error); }
+    this.#playlist=new Playlist(); this.#urls.clear(); this.#selected=null;
     this.#order.replace([],null,false); this.#status='destroyed'; this.#error=null;
     this.#base=()=>'';this.#resolvedBase='';this.#emit();
+    if (errors.length===1) throw errors[0];
+    if (errors.length>1) throw new AggregateError(errors,'Audio cleanup failed');
   }
 }
 
