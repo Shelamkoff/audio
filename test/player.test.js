@@ -1519,3 +1519,29 @@ test('rejected seeks and new scrubs invalidate a stale preview before native eve
     }
   }
 });
+
+test('a short recording that played and ended before the play reaction succeeds once', async () => {
+  for (const ids of [['a'], ['a', 'b']]) {
+    const { player, media } = setup(list(...ids));
+    try {
+      media.ready(.125);
+      const outcome = player.play().then(() => 'played', error => error.name);
+      media.fire('playing');
+      assert.equal(player.state.playPending, true);
+      media.currentTime = .125;
+      media.end();
+      media.plays[0].resolve();
+      assert.equal(await outcome, 'played');
+      media.fire('ended');
+      assert.equal(player.state.currentTrack.id, ids.at(-1));
+      assert.equal(media.plays.length, ids.length);
+      assert.equal(player.state.error, null);
+      if (ids.length === 2) {
+        assert.equal(player.state.playPending, true);
+        media.plays[1].resolve();
+        await flush();
+        assert.equal(player.state.status, 'playing');
+      } else assert.equal(player.state.status, 'ended');
+    } finally { player.destroy(); }
+  }
+});
