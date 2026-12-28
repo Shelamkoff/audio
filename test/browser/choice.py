@@ -59,6 +59,20 @@ with sync_playwright() as playwright:
         assert value.is_visible()
         return value.inner_text()
     r=rate(compact)
+    seek=compact.get_by_role('slider',name='Seek')
+    assert seek.is_enabled()
+    # Host shortcuts and IME navigation must never begin a preview or open a list.
+    for target,key in ((r,'ArrowDown'),(seek,'ArrowRight')):
+        for mode in ('canceled','composition','legacy'):
+            result=target.evaluate('''(control,{key,mode})=>{
+              const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,
+                isComposing:mode==='composition'});
+              if(mode==='legacy')Object.defineProperty(event,'keyCode',{value:229});
+              if(mode==='canceled')event.preventDefault();
+              control.dispatchEvent(event);
+              return [event.defaultPrevented,player.state.scrubTime,control.getAttribute('aria-expanded')==='true'];
+            }''',{'key':key,'mode':mode})
+            assert result==[mode=='canceled',None,False],(key,mode,result)
     assert page.locator('select').count()==0
     assert page.evaluate('new Set([...document.querySelectorAll("[role=listbox]")].map(e=>e.id)).size===4')
     assert page.evaluate('player.state.playbackRate===1'), page.evaluate('player.state.playbackRate')

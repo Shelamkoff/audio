@@ -506,6 +506,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     });
   },eventOptions);
   seek.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
     // Escape belongs to the active scrub, not an enclosing editor/dialog.
     if(event.key==='Escape'&&gesture){event.preventDefault();event.stopPropagation();finishGesture(false);return;}
     if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;

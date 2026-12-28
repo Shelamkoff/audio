@@ -234,6 +234,7 @@ export function createChoice(doc,label,onSelect) {
   trigger.addEventListener('click',()=>{if(opened)close();else open();},events);
   trigger.addEventListener('blur',close,events);
   trigger.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
     const key=event.key;
     if(event.ctrlKey||event.metaKey||event.shiftKey&&key!=='Tab')return;
     if(key==='Tab'){if(opened)commit(active);return;}
