@@ -10,7 +10,7 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentArtwork:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(state:PlayerState)=>void} Listener */
 /** @typedef {{settle:((error?:PlaybackFailure)=>void)|null}} NativePlayReaction */
-/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,reaction:NativePlayReaction,started?:boolean,progress?:{position:number,end:number}}} Attempt */
+/** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,reaction:NativePlayReaction,progress?:{position:number,end:number}}} Attempt */
 /** @typedef {{time:number,resume:boolean,actions:{preview:(seconds:number)=>void,finish:(commit:boolean)=>Promise<void>}|null}} Scrub */
 /** @typedef {{remove:(()=>void)|null}} SubscriptionKey */
 /** @typedef {Readonly<{active:boolean,preview(seconds:number):void,commit():Promise<void>,cancel():Promise<void>}>} ScrubSession */
@@ -697,14 +697,12 @@ export class AudioPlayer {
         return;
       }
     }
-    if (type === 'ended' && media.ended && media.paused && this.#intent) {
-      // A very short clip can finish before the native play reaction.
-      // Only a playing event for this attempt confirms that it started.
-      if (pending?.started) this.#settle(pending);
-      else this.#completeEnd(media);
+    // With a pending play, publish the final position but let #settle
+    // own completion. An early ended event must not mask a rejection.
+    if (type === 'ended' && media.ended && media.paused && this.#intent && !pending) {
+      this.#completeEnd(media);
       return;
     } else if (type==='playing' && this.#intent && !media.paused && !media.ended) {
-      if (pending) pending.started=true;
       this.#status='playing';
     } else if (type==='waiting' && this.#intent) this.#buffering=true;
     this.#emit();

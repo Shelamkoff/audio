@@ -1545,3 +1545,43 @@ test('a short recording that played and ended before the play reaction succeeds 
     } finally { player.destroy(); }
   }
 });
+
+test('ended never masks a rejected or superseded play after playing', async () => {
+  for (const order of ['rejected-first', 'ended-first', 'canceled']) {
+    const { player, media } = setup(list('a', 'b'));
+    try {
+      media.ready(.125);
+      const outcome = player.play().then(() => 'played', error => error.name);
+      media.fire('playing');
+      media.currentTime = .125;
+      const deny = () => media.plays[0].reject(new DOMException('denied', 'NotAllowedError'));
+      if (order === 'rejected-first') deny();
+      media.end();
+      if (order === 'ended-first') { await flush(); deny(); }
+      if (order === 'canceled') { player.pause(); media.plays[0].resolve(); }
+      assert.equal(await outcome, order === 'canceled' ? 'AbortError' : 'NotAllowedError');
+      assert.equal(player.state.currentTrack.id, 'a');
+      assert.equal(player.state.playPending, false);
+      assert.equal(media.plays.length, 1);
+    } finally { player.destroy(); }
+  }
+});
+
+test('a fulfilled play at EOF also succeeds without a preceding playing notification', async () => {
+  const { player, media } = setup(list('a', 'b'));
+  try {
+    media.ready(.125);
+    const outcome = player.play().then(() => 'played', error => error.name);
+    media.currentTime = .125;
+    media.end();
+    assert.equal(player.state.currentTime, .125);
+    assert.equal(player.state.playPending, true);
+    media.plays[0].resolve();
+    assert.equal(await outcome, 'played');
+    assert.equal(player.state.currentTrack.id, 'b');
+    assert.equal(media.plays.length, 2);
+    media.plays[1].resolve();
+    await flush();
+    assert.equal(player.state.status, 'playing');
+  } finally { player.destroy(); }
+});
