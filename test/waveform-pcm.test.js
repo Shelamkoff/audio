@@ -107,3 +107,44 @@ test('large direct PCM scan yields to a task, observes cancellation and releases
   }finally{previousClear(deadline);globalThis.setTimeout=previousTimeout;globalThis.clearTimeout=previousClear;}
   assert.deepEqual(await pcm(bytes,{bins:1}),[.5]);
 });
+
+function omitSignalProperty(t, key) {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, key);
+  if (!descriptor) return;
+  t.after(() => Object.defineProperty(AbortSignal.prototype, key, descriptor));
+  delete AbortSignal.prototype[key];
+}
+
+test('PCM loading and cancellation work on AbortSignal without throwIfAborted', async t => {
+  omitSignalProperty(t, 'throwIfAborted');
+  const bytes = riff(chunk('fmt ', format()), chunk('data', samples(16, [16384])));
+  const controller = new AbortController();
+  const reason = new Error('cancelled analysis');
+  const load = () => settleFixture(loadAudioWaveform(new Blob([bytes]), {
+    mode:'pcm-wav', signal:controller.signal, timeoutMs:1000,
+  }));
+  assert.deepEqual(await load(), [.5]);
+  controller.abort(reason);
+  await assert.rejects(load(), error => error === reason);
+});
+
+test('older signals without a reason reject pending reads with AbortError', async t => {
+  omitSignalProperty(t, 'reason');
+  omitSignalProperty(t, 'throwIfAborted');
+  const bytes = riff(chunk('fmt ', format()), chunk('data', samples(16, [16384])));
+  const controller = new AbortController();
+  const pending = loadAudioWaveform(new Blob([bytes]), {
+    mode:'pcm-wav', signal:controller.signal, timeoutMs:null,
+  });
+  controller.abort();
+  await assert.rejects(pending, {name:'AbortError'});
+});
+
+test('the analysis deadline preserves TimeoutError even without AbortSignal.reason', async t => {
+  omitSignalProperty(t, 'reason');
+  omitSignalProperty(t, 'throwIfAborted');
+  t.mock.method(globalThis, 'fetch', () => new Promise(() => {}));
+  await assert.rejects(settleFixture(loadAudioWaveform('https://example.test/clip.wav', {
+    mode:'pcm-wav', timeoutMs:5,
+  })), {name:'TimeoutError'});
+});

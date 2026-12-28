@@ -28,6 +28,18 @@ function cancellationEvents(signal) {
   return signal&&typeof AbortSignal.any==='function'?AbortSignal.any([signal]):signal;
 }
 
+// Older AbortController implementations lack reason and throwIfAborted().
+/** @param {AbortSignal} signal */
+function abortReason(signal) {
+  const reason=signal.reason;
+  return reason===undefined?new DOMException('Waveform analysis aborted','AbortError'):reason;
+}
+
+/** @param {AbortSignal|undefined} signal */
+function checkAborted(signal) {
+  if(signal?.aborted)throw abortReason(signal);
+}
+
 function releaseAnalysis() {
   activeAnalyses--;
   for(const grant of waitingAnalyses){
@@ -38,7 +50,7 @@ function releaseAnalysis() {
 
 /** @param {AbortSignal|undefined} signal @returns {Promise<void>|null} */
 function acquireAnalysis(signal) {
-  signal?.throwIfAborted();
+  checkAborted(signal);
   if(activeAnalyses<activeLimit && waitingAnalyses.size===0){
     activeAnalyses++;
     return null;
@@ -52,11 +64,11 @@ function acquireAnalysis(signal) {
     };
     const abort=()=>{
       if(!signal?.aborted)return;
-      cleanup();reject(signal.reason);
+      cleanup();reject(abortReason(signal));
     };
     const grant=()=>{
       cleanup();
-      if(signal?.aborted){reject(signal.reason);return;}
+      if(signal?.aborted){reject(abortReason(signal));return;}
       activeAnalyses++;resolve();
     };
     waitingAnalyses.add(grant);
@@ -111,7 +123,7 @@ function abortable(promise, signal, discard) {
     };
     // dispatchEvent('abort') does not change the signal's aborted flag.
     // Keep the listener installed until a real abort or native settlement.
-    const abort = () => {if(signal.aborted)callbacks.reject?.(signal.reason);};
+    const abort = () => {if(signal.aborted)callbacks.reject?.(abortReason(signal));};
     callbacks.resolve=value=>{cleanup();resolve(value);};
     callbacks.reject=error=>{cleanup();reject(error);};
     observeAbortable(promise,callbacks,discard);
@@ -145,7 +157,7 @@ async function readUrl(url, maxBytes, signal) {
   const response = await abortable(fetch(url, { credentials:'same-origin', ...(signal ? {signal} : {}) }),signal,discardResponse);
   // Cancellation can also occur after the fetch reaction fulfilled the
   // wrapper but before this continuation consumes the response.
-  if(signal?.aborted){discardResponse(response);signal.throwIfAborted();}
+  if(signal?.aborted){discardResponse(response);checkAborted(signal);}
   const body = response.body;
   if (response.status !== 200 || !body) {
     if (body) void body.cancel().catch(() => {});
@@ -159,15 +171,15 @@ async function readUrl(url, maxBytes, signal) {
   // Cancel the reader directly as well as passing the signal to fetch. A
   // pending read then settles even if the response producer is stalled.
   const events=cancellationEvents(signal);
-  const abort = () => { if(signal?.aborted)void reader.cancel(signal.reason).catch(() => {}); };
+  const abort = () => { if(signal?.aborted)void reader.cancel(abortReason(signal)).catch(() => {}); };
   events?.addEventListener('abort',abort);
   let buffer = new Uint8Array(0);
   let length = 0,reads=0;
   try {
     for (;;) {
-      signal?.throwIfAborted();
+      checkAborted(signal);
       const {done, value} = await reader.read();
-      signal?.throwIfAborted();
+      checkAborted(signal);
       if (done) break;
       if (value.byteLength > maxBytes - length) throw new RangeError('Audio file exceeds the encoded byte limit');
       // Copy a received chunk before yielding to the task queue. A custom
@@ -188,7 +200,7 @@ async function readUrl(url, maxBytes, signal) {
       if(++reads===streamReadBatch){
         reads=0;
         await yieldReadTask(signal);
-        signal?.throwIfAborted();
+        checkAborted(signal);
       }
     }
   } catch (error) {
@@ -280,7 +292,7 @@ async function readPcmWaveform(bytes,bins,maxDuration,maxSamples,signal){
       if(--budget===0){
         budget=analysisSampleBatch;
         await yieldReadTask(signal);
-        signal?.throwIfAborted();
+        checkAborted(signal);
       }
     }
     peaks.push(Math.min(1,peak));
@@ -305,9 +317,10 @@ export async function loadAudioWaveform(source, options = {}) {
   // properties. Copying an options object with rest/spread would silently
   // discard some caller-supplied resource limits and the strict PCM mode.
   const {bins=96,maxBytes=16*1024*1024,maxDuration=600,maxSamples=20_000_000,mode='native'}=options;
-  caller?.throwIfAborted();
+  checkAborted(caller);
   // Null explicitly opts out and retains the caller's original signal.
   let signal=caller;
+  /** @type {unknown} */ let cancellationReason;
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer;
   /** @type {AbortSignal|undefined} */ let events;
   /** @type {(()=>void)|undefined} */ let forward;
@@ -317,15 +330,23 @@ export async function loadAudioWaveform(source, options = {}) {
     const controller=new AbortController();
     signal=controller.signal;
     events=cancellationEvents(caller);
-    forward=()=>{if(caller?.aborted)controller.abort(caller.reason);};
-    timer=setTimeout(()=>controller.abort(caller?.aborted?caller.reason:new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
+    // Legacy controllers discard abort(reason). Save the first reason
+    // before notifying listeners, including reentrant aborts.
+    const abort=(/** @type {unknown} */ reason)=>{
+      if(controller.signal.aborted)return;
+      cancellationReason=reason;
+      controller.abort(reason);
+    };
+    forward=()=>{if(caller?.aborted)abort(abortReason(caller));};
+    timer=setTimeout(()=>abort(caller?.aborted?abortReason(caller):new DOMException('Waveform analysis deadline exceeded','TimeoutError')),timeoutMs);
   }
   const checkCancellation=()=>{
     // Preserve the effective signal's first delivered reason. On older
     // engines a host can stop the caller's abort event before forwarding;
     // its actual aborted state still takes precedence over a result.
-    signal?.throwIfAborted();
-    if(signal!==caller)caller?.throwIfAborted();
+    if(cancellationReason!==undefined)throw cancellationReason;
+    checkAborted(signal);
+    if(signal!==caller)checkAborted(caller);
   };
   try{
     if(forward)events?.addEventListener('abort',forward);
@@ -369,7 +390,7 @@ async function readDecodedPeaks(audio,bins,signal){
         if(budget===0){
           budget=analysisSampleBatch;
           await yieldReadTask(signal);
-          signal?.throwIfAborted();
+          checkAborted(signal);
         }
       }
     }
@@ -385,7 +406,7 @@ async function readWaveform(source,options) {
   positiveInteger(bins,'bins'); if (bins>512) throw new TypeError('Expected 1–512 waveform bins');
   positiveInteger(maxBytes,'maxBytes'); positiveInteger(maxSamples,'maxSamples');
   if (typeof maxDuration!=='number' || !Number.isFinite(maxDuration) || maxDuration<=0) throw new TypeError('Invalid maxDuration');
-  signal?.throwIfAborted();
+  checkAborted(signal);
   if (typeof source !== 'string') {
     // Native Blob accessors accept real Blob/File objects from other realms
     // and cannot be bypassed by an own size property on the input object.
@@ -404,7 +425,7 @@ async function readWaveform(source,options) {
     const waiting=acquireAnalysis(signal);
     if(waiting)await waiting;
     ownsSlot=true;
-    signal?.throwIfAborted();
+    checkAborted(signal);
     let bytes;
     if(typeof source==='string')bytes=await readUrl(/** @type {string} */ (url),maxBytes,signal);
     else {
@@ -418,7 +439,7 @@ async function readWaveform(source,options) {
         throw error;
       }
     }
-    signal?.throwIfAborted();
+    checkAborted(signal);
     if (bytes.byteLength>maxBytes) throw new RangeError('Audio file exceeds the encoded byte limit');
     if (bytes.byteLength===0) throw new TypeError('Audio file is empty');
     if(mode==='pcm-wav')return await readPcmWaveform(bytes,bins,maxDuration,maxSamples,signal);
@@ -431,7 +452,7 @@ async function readWaveform(source,options) {
       ownsSlot=false; // Native settlement now owns release.
       throw error;
     }
-    signal?.throwIfAborted();
+    checkAborted(signal);
     if (audio.duration>maxDuration || audio.length*audio.numberOfChannels>maxSamples) throw new RangeError('Decoded audio exceeds the analysis limit');
     return await readDecodedPeaks(audio,bins,signal);
   } finally {if(ownsSlot)releaseAnalysis();}
