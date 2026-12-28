@@ -546,6 +546,9 @@ export class AudioPlayer {
   seek(seconds) {
     const media=this.#audio(), target=this.#seekTarget(seconds);
     this.#clearScrub();
+    // A queued timeupdate can precede seeking even after the seek has
+    // finished. Progress from before the jump cannot confirm playback.
+    if(this.#pending)delete this.#pending.progress;
     // The native setter can reject. Publish the actual position and the
     // invalidated session regardless, without masking the native error.
     try { media.currentTime=target; }
@@ -627,7 +630,10 @@ export class AudioPlayer {
   /** @param {number} value */
   setVolume(value) { this.#audio(); try { this.#setVolume(value); } finally { this.#emit(); } }
   /** @param {boolean} value */
-  setMuted(value) { const media=this.#audio(); boolean(value,'muted'); media.muted=value; this.#emit(); }
+  setMuted(value) {
+    const media=this.#audio(); boolean(value,'muted');
+    try { media.muted=value; } finally { this.#emit(); }
+  }
   /** @param {number} value */
   #setRate(value) {
     const media=this.#audio(); numberIn(value,.5,2,'playback rate');

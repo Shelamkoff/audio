@@ -1441,3 +1441,44 @@ test('playback failures keep their classification across realms', async () => {
     assert.equal(player.state.error.code, 'not-allowed');
   } finally { player.destroy(); }
 });
+
+test('a seek separates playback progress samples before queued seek events arrive', async () => {
+  const { player, media } = setup();
+  media.ready(10);
+  const pending = player.play();
+  media.readyState = 2;
+  media.fire('waiting');
+  media.played = ranges([0, 2]);
+  media.currentTime = 2;
+  media.fire('timeupdate');
+
+  // Native playback advanced a little before the seek, which then
+  // completed inside that played range before its events were delivered.
+  media.played = ranges([0, 2.5]);
+  player.seek(2.25);
+  media.fire('timeupdate');
+  assert.equal(player.state.playPending, true);
+  media.fire('seeking');
+  media.fire('seeked');
+  media.plays[0].resolve();
+  await pending;
+  assert.equal(player.state.status, 'playing');
+  player.destroy();
+});
+
+test('a mute setter that changes the native setting before throwing still publishes it', () => {
+  const { player, media } = setup();
+  const failure = new DOMException('Mixer unavailable', 'NotSupportedError');
+  let muted = false;
+  Object.defineProperty(media, 'muted', {
+    get() { return muted; },
+    set(value) { muted = value; throw failure; }
+  });
+  const updates = [];
+  player.subscribe(state => updates.push(state.muted));
+  assert.throws(() => player.setMuted(true), error => error === failure);
+  assert.equal(player.state.muted, true);
+  media.fire('volumechange');
+  assert.deepEqual(updates, [true]);
+  player.destroy();
+});
