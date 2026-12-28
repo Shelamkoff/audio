@@ -526,7 +526,12 @@ export class AudioPlayer {
   #seekTarget(seconds,available) {
     const media = this.#audio(); numberIn(seconds,0,Number.MAX_VALUE,'seek time');
     const ranges=available??seekableRanges(media);
-    if (this.#selected === null || media.error || this.#status==='error' || !ranges || ranges.length === 0) throw failure('InvalidStateError','Audio is not seekable');
+    if (this.#selected === null || media.error || this.#status==='error' || !ranges || ranges.length === 0) {
+      // A transport command can discover a lost range or native failure
+      // before progress/error fires. Reconcile any existing preview now.
+      if (!available) this.#emit();
+      throw failure('InvalidStateError','Audio is not seekable');
+    }
     // Native TimeRanges are sorted and normalized. Clamp outside the entire
     // range before comparing distances so very large finite targets cannot
     // lose the distinction between different endpoints through subtraction.

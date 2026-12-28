@@ -1499,3 +1499,23 @@ test('a failed default rate rollback does not strand a partially accepted playba
     assert.equal(player.state.playbackRate,1);
   } finally {player.destroy();}
 });
+
+test('rejected seeks and new scrubs invalidate a stale preview before native events arrive', () => {
+  for (const command of ['seek', 'beginScrub']) {
+    for (const failure of ['range', 'decode']) {
+      const { player, media } = setup();
+      media.ready();
+      const session = player.beginScrub();
+      session.preview(42);
+      if (failure === 'range') media.seekable = ranges();
+      else media.error = { code: 3 };
+
+      assert.throws(() => player[command](10), { name: 'InvalidStateError' });
+      assert.equal(session.active, false, command + ' ' + failure);
+      assert.equal(player.state.scrubTime, null);
+      if (failure === 'range') assert.deepEqual(player.state.seekable, []);
+      else assert.equal(player.state.error.code, 'decode');
+      player.destroy();
+    }
+  }
+});
