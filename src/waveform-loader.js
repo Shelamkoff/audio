@@ -520,7 +520,12 @@ export function bindAudioWaveforms(player, options) {
         if (!isCurrent(current)) return;
         player[publishWaveform](track.id,source,peaks);
       },
-      report(error){if (isCurrent(current)) { try { onError?.(error,track); } catch { /* isolate */ } }}
+      report(error){
+        if(!isCurrent(current)||!onError)return;
+        // Reporting is independent of analysis and must not delay cleanup.
+        try { void Promise.resolve(onError(error,track)).catch(()=>{}); }
+        catch { /* isolate synchronous reporting errors too */ }
+      }
     };
     scheduleJob(current.reaction);
   }

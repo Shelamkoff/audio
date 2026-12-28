@@ -679,3 +679,18 @@ test('invalid binding option shapes and callback getters do not claim controller
   try{await tick();assert.equal(called,1);assert.deepEqual(player.state.currentTrack.waveform,[.25]);}
   finally{dispose();player.destroy();}
 });
+
+test('a rejected asynchronous waveform error reporter does not escape or disable the binding', async () => {
+  const {player}=setup(),failure=Error('analysis failed'),reports=[];
+  const dispose=bindAudioWaveforms(player,{
+    load(track){if(track.id==='a')throw failure;return [.25,.75];},
+    async onError(error,track){reports.push([error,track.id]);await tick();throw Error('report failed');},
+  });
+  try {
+    await tick();await tick();await tick();
+    assert.deepEqual(reports,[[failure,'a']]);
+    assert.equal(player.state.error,null);
+    player.select('b');await tick();
+    assert.deepEqual(player.state.currentTrack.waveform,[.25,.75]);
+  } finally {dispose();player.destroy();}
+});
