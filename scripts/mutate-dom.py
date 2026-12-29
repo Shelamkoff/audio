@@ -20,7 +20,14 @@ STYLE = 'choice_style.py'
 SCROLL = 'choice_scroll.py'
 SCALE = 'choice_scale.py'
 SIGNAL = 'audio_signal.py'
+SCRUB_MOVE = 'scrub_move.py'
 MUTANTS = (
+    (SCRUB_MOVE, 'view.js', 'preview a host-consumed active pointer movement',
+     "    if(event.defaultPrevented)return;\n    try{gesture.session.preview(pointerTime(event));}catch(error){finishGesture(false);onError(error);}",
+     "    try{gesture.session.preview(pointerTime(event));}catch(error){finishGesture(false);onError(error);}"),
+    (SCRUB_MOVE, 'view.js', 'skip consumed primary-button chord release before canceling',
+     "    if(gesture.trackButtons && (event.buttons&1)===0){finishGesture(false);return;}\n    if(event.defaultPrevented)return;",
+     "    if(event.defaultPrevented)return;\n    if(gesture.trackButtons && (event.buttons&1)===0){finishGesture(false);return;}"),
     (SIGNAL, 'player.js', 'leave the decoded audio signal playing during scrub',
      'const resume=this.#scrub?.resume ?? this.#intent;\n    this.#cancel(); media.pause();',
      'const resume=this.#scrub?.resume ?? this.#intent;\n    this.#cancel();'),
@@ -171,9 +178,9 @@ def main():
         shutil.copytree(ROOT / 'src', workspace / 'src')
         target = workspace / 'test' / 'browser'
         target.mkdir(parents=True)
-        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE, SIGNAL):
+        for name in ('launch.py', VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE, SIGNAL, SCRUB_MOVE):
             shutil.copyfile(ROOT / 'test' / 'browser' / name, target / name)
-        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE, SIGNAL):
+        for scenario in (VIEW, CHOICE, VISIBILITY, INTEGRATION, STYLE, SCROLL, SCALE, SIGNAL, SCRUB_MOVE):
             result = run(workspace, scenario)
             if result is None or result.returncode or 'SKIP:' in result.stdout:
                 print('Baseline must pass without skips: ' + scenario, file=sys.stderr)

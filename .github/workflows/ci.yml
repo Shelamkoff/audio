@@ -137,6 +137,8 @@ jobs:
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/scrub.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
+      - run: $AUDIO_DISPLAY_WRAPPER python test/browser/scrub_move.py
+        if: ${{ !cancelled() && steps.build_pages.outcome == 'success' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/audio_signal.py
         if: ${{ !cancelled() && steps.build_pages.outcome == 'success' && matrix.browser == 'chromium' }}
       - run: $AUDIO_DISPLAY_WRAPPER python test/browser/choice.py

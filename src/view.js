@@ -537,6 +537,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     // Chorded releases produce pointermove instead of pointerup. Never let
     // a remaining secondary button commit a seek at a later position.
     if(gesture.trackButtons && (event.buttons&1)===0){finishGesture(false);return;}
+    if(event.defaultPrevented)return;
     try{gesture.session.preview(pointerTime(event));}catch(error){finishGesture(false);onError(error);}
   },eventOptions);
   seekArea.addEventListener('pointerup',event=>{
