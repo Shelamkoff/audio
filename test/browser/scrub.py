@@ -156,6 +156,25 @@ with sync_playwright() as playwright:
     box=slider.bounding_box();slider.locator('..').click(position={'x':box['width']*.25,'y':box['height']/2})
     assert page.evaluate("writes.length===1 && writes[0].paused && plays===beforePlays && player.state.status==='paused'")
     assert abs(page.evaluate('player.state.currentTime')-3)<.2
+    # A host may consume a pointer press in capture, for example to pan a timeline.
+    page.evaluate("""document.addEventListener('pointerdown', event => event.preventDefault(),
+        {capture:true,once:true})""")
+    page.evaluate('writes.length=0')
+    drag_start(page, slider, .75)
+    assert page.evaluate('player.state.scrubTime===null'), 'consumed press started a preview'
+    page.mouse.up()
+    assert page.evaluate('writes.length===0')
+    # Releasing the main button while another stays down produces pointermove.
+    page.evaluate("""document.addEventListener('pointerdown', e => { window.dragId=e.pointerId },
+        {capture:true,once:true})""")
+    box,y=drag_start(page,slider,.5)
+    assert page.evaluate('player.state.scrubTime!==null')
+    slider.evaluate("""(seek,x)=>seek.parentElement.dispatchEvent(new PointerEvent('pointermove',
+        {bubbles:true,pointerType:'mouse',pointerId:dragId,button:0,buttons:2,clientX:x}))""",
+        box['x']+box['width']*.75)
+    assert page.evaluate('player.state.scrubTime===null'), 'secondary button kept the scrub active'
+    page.mouse.up()
+    assert page.evaluate('writes.length===0')
     # Escape cancels a real drag without committing, even after pointerup.
     # An enclosing editor/dialog must not receive the consumed Escape key.
     page.evaluate("window.hostEscapes=0;document.addEventListener('keydown',event=>{if(event.key==='Escape')hostEscapes++;})")

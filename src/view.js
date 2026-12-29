@@ -192,7 +192,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
   let sourceRevision=0;
   /** @type {ActionReport|null} */ let pendingAction=null;
   let startingScrub=false,startCancelled=false;
-  /** @type {{pointerId:number,session:ScrubSession}|{pointerId:null,session:ScrubSession,keys:Set<string>}|null} */ let gesture=null;
+  /** @type {{pointerId:number,trackButtons:boolean,session:ScrubSession}|{pointerId:null,session:ScrubSession,keys:Set<string>}|null} */ let gesture=null;
   function detachGesture() {
     if(startingScrub)startCancelled=true;
     const old=gesture; gesture=null;
@@ -473,18 +473,22 @@ export function mountAudioPlayer(holder, player, options = {}) {
   // The pointer surface owns gestures. The separately focusable range
   // continues to receive keyboard and assistive-technology input.
   seekArea.addEventListener('pointerdown',event=>{
-    if(seek.disabled||event.button!==0)return;
+    if(event.defaultPrevented||seek.disabled||event.button!==0)return;
     if(!event.isPrimary||gesture){event.preventDefault();return;}
     event.preventDefault();delete seekArea.dataset.keyboard;seekArea.dataset.pointer='true';seek.focus({preventScroll:true});
     try {
       const session=startScrub();
       if(!session)return;
-      gesture={pointerId:event.pointerId,session};seekArea.dataset.dragging='true';
+      const trackButtons=event.pointerType==='mouse' && (event.buttons&1)!==0;
+      gesture={pointerId:event.pointerId,trackButtons,session};seekArea.dataset.dragging='true';
       seekArea.setPointerCapture(event.pointerId);session.preview(pointerTime(event));
     } catch(error){finishGesture(false);onError(error);}
   },eventOptions);
   seekArea.addEventListener('pointermove',event=>{
     if(gesture?.pointerId!==event.pointerId)return;
+    // Chorded releases produce pointermove instead of pointerup. Never let
+    // a remaining secondary button commit a seek at a later position.
+    if(gesture.trackButtons && (event.buttons&1)===0){finishGesture(false);return;}
     try{gesture.session.preview(pointerTime(event));}catch(error){finishGesture(false);onError(error);}
   },eventOptions);
   seekArea.addEventListener('pointerup',event=>{
