@@ -291,6 +291,18 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const tree=list.getRootNode();
     return 'activeElement' in tree?/** @type {Document|ShadowRoot} */ (tree).activeElement:null;
   }
+  function enclosingShadowFocus() {
+    /** @type {{root:ShadowRoot,element:Element|null}[]} */ const path=[];
+    let tree=list.getRootNode();
+    while('host' in tree){
+      tree=(/** @type {ShadowRoot} */ (tree)).host.getRootNode();
+      if('host' in tree){
+        const root=/** @type {ShadowRoot} */ (tree);
+        path.push({root,element:root.activeElement});
+      }
+    }
+    return path;
+  }
   /** @param {PlayerState} state */
   function rebuildList(state) {
     const oldTracks=previousState?.playlist.tracks;
@@ -298,6 +310,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const structural=!oldTracks || oldTracks.length!==tracks.length || tracks.some((track,i)=>track.id!==oldTracks[i]?.id);
     const focused=treeFocus(), documentFocus=doc.activeElement;
     const focusedId=focused && list.contains(focused) && 'dataset' in focused ? /** @type {HTMLElement} */ (focused).dataset.trackId : undefined;
+    const enclosingFocus=structural&&focusedId?enclosingShadowFocus():[];
     /** @type {HTMLLIElement[]|null} */ const ordered=structural?[]:null;
     const retained=structural?new Set():null;
     for (const track of tracks) {
@@ -328,25 +341,50 @@ export function mountAudioPlayer(holder, player, options = {}) {
       ordered?.push(row.item);
     }
     if (ordered&&retained) {
-      if(ordered.length===0){rows.clear();list.replaceChildren();}
-      else {
-        for(const [id,row] of rows)if(!retained.has(id)){
-          rows.delete(id);row.item.remove();if(disposed)return;
+      // A host can redirect focus to a focusable shadow host itself. Its
+      // retargeted activeElement path is identical to the descendant's old
+      // path. Observe the actual focus destination only during DOM edits,
+      // not during the view's own subsequent restoration.
+      /** @type {Set<Document|ShadowRoot>} */ const focusRoots=new Set();
+      if(focusedId){
+        focusRoots.add(doc);
+        for(const {root} of enclosingFocus)focusRoots.add(root);
+        const tree=list.getRootNode();
+        if('activeElement' in tree)focusRoots.add(/** @type {Document|ShadowRoot} */ (tree));
+      }
+      /** @type {{root:Document|ShadowRoot|null,element:Element|null}} */ const editFocus={root:null,element:null};
+      /** @param {Event} event */
+      function rememberFocus(event){
+        const root=/** @type {Document|ShadowRoot} */ (event.currentTarget);
+        const element=root.activeElement;
+        if(element!==null&&element===event.target){
+          editFocus.root=root;editFocus.element=element;
         }
-        if(list.childElementCount===0){
-          const fragment=doc.createDocumentFragment();for(const item of ordered)fragment.append(item);
-          list.append(fragment);
-        }else{
-          const stable=stableRowIndices(list,ordered);
-          /** @type {HTMLLIElement|null} */ let anchor=null;
-          for(let i=ordered.length-1;i>=0;i--){
-            const item=ordered[i];if(!item)continue;
-            if(!stable.has(i)&&(item.parentNode!==list||item.nextSibling!==anchor)){
-              list.insertBefore(item,anchor);if(disposed)return;
+      }
+      try {
+        for(const root of focusRoots)root.addEventListener('focusin',rememberFocus,true);
+        if(ordered.length===0){rows.clear();list.replaceChildren();}
+        else {
+          for(const [id,row] of rows)if(!retained.has(id)){
+            rows.delete(id);row.item.remove();if(disposed)return;
+          }
+          if(list.childElementCount===0){
+            const fragment=doc.createDocumentFragment();for(const item of ordered)fragment.append(item);
+            list.append(fragment);
+          }else{
+            const stable=stableRowIndices(list,ordered);
+            /** @type {HTMLLIElement|null} */ let anchor=null;
+            for(let i=ordered.length-1;i>=0;i--){
+              const item=ordered[i];if(!item)continue;
+              if(!stable.has(i)&&(item.parentNode!==list||item.nextSibling!==anchor)){
+                list.insertBefore(item,anchor);if(disposed)return;
+              }
+              anchor=item;
             }
-            anchor=item;
           }
         }
+      }finally{
+        for(const root of focusRoots)root.removeEventListener('focusin',rememberFocus,true);
       }
       if (focusedId && !disposed && state.status!=='destroyed') {
         const currentFocus=treeFocus(), outerFocus=doc.activeElement;
@@ -354,7 +392,12 @@ export function mountAudioPlayer(holder, player, options = {}) {
         // focus that a synchronous host blur handler moved to another control.
         const lost=!currentFocus||currentFocus===doc.body||currentFocus===doc.documentElement;
         const outerLost=!outerFocus||outerFocus===documentFocus||outerFocus===doc.body||outerFocus===doc.documentElement;
-        if(lost&&outerLost) {
+        // A shared outer host can conceal a focus change to a sibling
+        // shadow tree or enclosing control. Compare each intermediate root,
+        // including closed roots reached from the owning tree via its host.
+        const enclosingLost=enclosingFocus.every(({root,element})=>root.activeElement===null||root.activeElement===element);
+        const redirected=editFocus.root!==null&&editFocus.root.activeElement===editFocus.element;
+        if(lost&&outerLost&&enclosingLost&&!redirected) {
           const selected=state.currentTrack?.id;
           const target=rows.get(focusedId)?.button ?? (selected===undefined?undefined:rows.get(selected)?.button) ?? (play.disabled?rate.trigger:play);
           target.focus({preventScroll:true});

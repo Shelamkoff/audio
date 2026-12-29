@@ -33,12 +33,33 @@ with sync_playwright() as playwright:
       const {mountAudioPlayer}=await import(urls['view.js']);
       for(const url of Object.values(urls))URL.revokeObjectURL(url);
       window.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(wav),c=>c.charCodeAt(0))],{type:'audio/wav'}));
-      window.reset=shadow=>{
+      window.reset=(shadow,nested)=>{
         window.view?.destroy();window.player?.destroy();
         document.querySelector('#host').replaceChildren();
         const wrapper=document.createElement('div');document.querySelector('#host').append(wrapper);
-        window.scope=shadow?wrapper.attachShadow({mode:'closed'}):document;
-        const holder=document.createElement('div');(shadow?scope:wrapper).append(holder);
+        let mountRoot=wrapper;window.scope=document;window.focusTarget=null;
+        if(nested){
+          const outer=wrapper.attachShadow({mode:nested.outerMode});
+          let parent=outer;
+          if(nested.deep){
+            const middleHost=document.createElement('div');outer.append(middleHost);
+            parent=middleHost.attachShadow({mode:nested.innerMode});
+          }
+          const innerHost=document.createElement('div');parent.append(innerHost);
+          mountRoot=innerHost.attachShadow({mode:nested.innerMode});window.scope=mountRoot;
+          const control=document.createElement('button');control.textContent='Other control';
+          if(nested.location==='sibling'){
+            const siblingHost=document.createElement('div');outer.append(siblingHost);
+            siblingHost.attachShadow({mode:nested.innerMode}).append(control);
+          }else if(nested.location==='outer')outer.append(control);
+          else if(nested.location==='inner')mountRoot.append(control);
+          if(nested.location==='host'){
+            innerHost.tabIndex=0;window.focusTarget=innerHost;
+          }else window.focusTarget=nested.location==='document'?document.querySelector('#outside'):control;
+        }else if(shadow){
+          mountRoot=wrapper.attachShadow({mode:'closed'});window.scope=mountRoot;
+        }
+        const holder=document.createElement('div');mountRoot.append(holder);
         window.player=createAudioPlayer({playlist:new Playlist(['a','b','c'].map(id=>({id,src,title:id,waveform:[.2,.7]})))});
         const style=document.createElement('style');style.textContent=`
           .audio-player svg{width:20px;height:20px}
@@ -83,6 +104,137 @@ with sync_playwright() as playwright:
     reset()
     page.evaluate("window.redirected=false;row('b').focus();row('b').addEventListener('blur',()=>{redirected=true;outside.focus();},{once:true});player.setPlaylist(player.state.playlist.withMovedTrack('b',0))")
     assert page.evaluate("!redirected||document.activeElement===outside"), 'focus restoration stole host focus'
+
+    # Intermediate shadow roots matter: two different controls can have
+    # the very same document.activeElement because focus is retargeted to
+    # their shared outer host. A native blur handler's choice is authoritative.
+    def nested_focus(outer_mode, inner_mode, location, action, redirect, deep=False):
+        return page.evaluate('''params=>{
+          const {outerMode,innerMode,location,action,redirect,deep}=params;
+          reset(false,{outerMode,innerMode,location,deep});
+          const original=row('b');
+          original.focus();
+          if(scope.activeElement!==original)throw Error('fixture failed to focus the original row');
+          // :focus also matches a shadow host whose descendant is active.
+          const targetFocused=()=>location==='host'?
+            scope.activeElement===null&&scope.host.getRootNode().activeElement===focusTarget:
+            focusTarget.matches(':focus');
+          let redirected=0,focusedDuring=false;
+          if(redirect)original.addEventListener('blur',()=>{
+            redirected++;focusTarget.focus();focusedDuring=targetFocused();
+          },{once:true});
+          const playlist=player.state.playlist;
+          player.setPlaylist(action==='move'?playlist.withMovedTrack('b',0):
+            action==='remove'?playlist.withoutTrack('b'):new playlist.constructor());
+          const fallback=action==='move'?original:action==='remove'?row('a'):root.querySelector('.audio-player__rate');
+          return {redirected,focusedDuring,targetFocused:targetFocused(),
+            fallbackFocused:scope.activeElement===fallback};
+        }''',{'outerMode':outer_mode,'innerMode':inner_mode,'location':location,'action':action,'redirect':redirect,'deep':deep})
+
+    for outer_mode in ('open','closed'):
+        for inner_mode in ('open','closed'):
+            for location in ('outer','sibling'):
+                for action in ('move','remove'):
+                    result=nested_focus(outer_mode,inner_mode,location,action,True)
+                    # Chromium fires blur for both DOM operations; platforms
+                    # that preserve focus on moving a node may not fire it.
+                    if browser.browser_type.name=='chromium':
+                        assert result['redirected']==1, result
+                    if result['redirected']:
+                        assert result['focusedDuring'] and result['targetFocused'], (outer_mode,inner_mode,location,action,result)
+                        assert not result['fallbackFocused'], result
+                    else:
+                        assert result['fallbackFocused'], result
+
+    for location in ('inner','document'):
+        for action in ('move','remove'):
+            result=nested_focus('closed','closed',location,action,True)
+            if result['redirected']:
+                assert result['focusedDuring'] and result['targetFocused'] and not result['fallbackFocused'], result
+            else:
+                assert result['fallbackFocused'], result
+
+    for action in ('move','remove','empty'):
+        result=nested_focus('closed','closed','sibling',action,False)
+        assert not result['redirected'] and result['fallbackFocused'] and not result['targetFocused'], result
+    # The host itself is a legitimate focus destination. Its enclosing
+    # activeElement chain may be identical to the focused descendant's chain.
+    for action in ('move','remove'):
+        result=nested_focus('closed','closed','host',action,True)
+        if browser.browser_type.name=='chromium':
+            assert result['redirected']==1, result
+        if result['redirected']:
+            assert result['focusedDuring'] and result['targetFocused'] and not result['fallbackFocused'], result
+        else:
+            assert result['fallbackFocused'], result
+        result=nested_focus('closed','closed','host',action,False)
+        assert not result['redirected'] and result['fallbackFocused'] and not result['targetFocused'], result
+
+    # A focus change can occur beyond the immediate enclosing root.
+    for action in ('move','remove'):
+        result=nested_focus('closed','closed','outer',action,True,True)
+        if result['redirected']:
+            assert result['focusedDuring'] and result['targetFocused'] and not result['fallbackFocused'], result
+        else:
+            assert result['fallbackFocused'], result
+    # The temporary capture must be gone even when host code destroys the
+    # view, a DOM operation throws, or a subscribed edit queues a newer edit.
+    for mode in ('normal','destroy','throw','reentry','retired-target','unfocused'):
+        result=page.evaluate('''mode=>{
+          reset(false,{outerMode:'closed',innerMode:'closed',location:'sibling'});
+          const list=root.querySelector('.audio-player__list');
+          const original=row('b');
+          if(mode!=='unfocused')original.focus();
+          const roots=new Set([document,scope,scope.host.getRootNode()]);
+          const add=EventTarget.prototype.addEventListener,remove=EventTarget.prototype.removeEventListener;
+          const outstanding=new Map();let added=0,removed=0,redirected=false;
+          EventTarget.prototype.addEventListener=function(type,listener,options){
+            if(type==='focusin'&&options===true&&roots.has(this)){
+              added++;if(!outstanding.has(this))outstanding.set(this,new Set());
+              outstanding.get(this).add(listener);
+            }
+            return Reflect.apply(add,this,arguments);
+          };
+          EventTarget.prototype.removeEventListener=function(type,listener,options){
+            if(type==='focusin'&&options===true&&roots.has(this)&&outstanding.get(this)?.delete(listener))removed++;
+            return Reflect.apply(remove,this,arguments);
+          };
+          const insert=list.insertBefore;
+          if(mode==='throw')list.insertBefore=()=>{throw Error('controlled DOM edit failure')};
+          if(mode==='destroy')original.addEventListener('blur',()=>{redirected=true;view.destroy()},{once:true});
+          if(mode==='reentry')original.addEventListener('blur',()=>{
+            redirected=true;focusTarget.focus();
+            player.setPlaylist(player.state.playlist.withMovedTrack('c',0));
+          },{once:true});
+          if(mode==='retired-target')original.addEventListener('blur',()=>{redirected=true;row('c').focus()},{once:true});
+          try{
+            const playlist=player.state.playlist;
+            player.setPlaylist(mode==='retired-target'?playlist.withoutTrack('b').withoutTrack('c'):
+              playlist.withMovedTrack('b',0));
+            return {added,removed,outstanding:[...outstanding.values()].reduce((sum,set)=>sum+set.size,0),
+              redirected,rootConnected:root.isConnected,targetFocused:focusTarget.matches(':focus'),
+              currentFocused:scope.activeElement===row('a'),originalFocused:scope.activeElement===original,
+              order:[...list.querySelectorAll('[data-track-id]')].map(button=>button.dataset.trackId)};
+          }finally{
+            list.insertBefore=insert;EventTarget.prototype.addEventListener=add;EventTarget.prototype.removeEventListener=remove;
+          }
+        }''',mode)
+        assert result['added']==result['removed'] and result['outstanding']==0, (mode,result)
+        if mode=='unfocused':
+            assert result['added']==0, result
+        else:
+            assert result['added']>0, (mode,result)
+        if mode=='normal':
+            assert result['originalFocused'], result
+        if mode=='destroy' and result['redirected']:
+            assert not result['rootConnected'], result
+        if mode=='throw':
+            assert result['order']==['a','b','c'], result
+        if mode=='reentry' and result['redirected']:
+            assert result['targetFocused'] and result['order']==['c','b','a'], result
+        if mode=='retired-target':
+            assert result['currentFocused'] and result['order']==['a'], result
+    print('PASS: nested shadow playlist focus restoration respects intermediate host redirection and releases temporary capture')
 
     # beginScrub publishes synchronously. A host may destroy the view or move
     # focus while the session handle is still being returned to its caller.
