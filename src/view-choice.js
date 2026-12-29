@@ -236,7 +236,11 @@ export function createChoice(doc,label,onSelect) {
   trigger.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
     const key=event.key;
-    if(event.ctrlKey||event.metaKey||event.shiftKey&&key!=='Tab')return;
+    // Shift can be required to type an ordinary digit or uppercase letter
+    // on some keyboard layouts. Preserve modified navigation/activation
+    // shortcuts while admitting the resulting printable typeahead key.
+    const typeahead=key.length===1&&key!==' ';
+    if(event.ctrlKey||event.metaKey||event.shiftKey&&key!=='Tab'&&!typeahead)return;
     if(key==='Tab'){if(opened)commit(active);return;}
     if(key==='Escape'&&opened){event.preventDefault();event.stopPropagation();close();return;}
     if(key==='Enter'||key===' '){event.preventDefault();if(!event.repeat){if(opened)commit(active);else open();}return;}

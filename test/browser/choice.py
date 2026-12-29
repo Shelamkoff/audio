@@ -93,6 +93,15 @@ with sync_playwright() as playwright:
     assert not r.evaluate('(e)=>document.activeElement===e')
     r.focus();page.keyboard.press('1');page.keyboard.press('.');page.keyboard.press('7');assert active_label(compact)=='1.75×'
     page.keyboard.press('Enter');assert page.evaluate('player.state.playbackRate')==1.75
+    # Some layouts use Shift to produce a printable digit. The character,
+    # not US-layout physical-key assumptions, determines typeahead.
+    for key in ('ArrowDown','Enter',' '):
+        assert r.evaluate("(e,key)=>e.dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey:true,bubbles:true,cancelable:true}))",key)
+        assert not opened(r)
+    assert r.evaluate("e=>!e.dispatchEvent(new KeyboardEvent('keydown',{key:'2',shiftKey:true,bubbles:true,cancelable:true}))")
+    assert opened(r) and active_label(compact)=='2×'
+    assert page.evaluate('player.state.playbackRate')==1.75
+    page.keyboard.press('Escape');assert not opened(r)
     # A pointer outside cancels the tentative value, and another view can open.
     r.click();page.keyboard.press('Home');rate(standard).click()
     assert not opened(r) and opened(rate(standard))
