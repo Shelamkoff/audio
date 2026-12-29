@@ -48,6 +48,8 @@ Snapshots are immutable. Read the initial state through `player.state`; `subscri
 | `showArtwork` | boolean | false |
 | `labels` | partial `PlayerLabels` (including playback errors) | English |
 
+Labels may be provided through own properties or inherited properties (including class getters). Only documented label names are read once when mounting; unspecified labels retain their defaults.
+
 Compact mode exposes playback, timeline and speed directly; its More controls button expands track navigation, shuffle, repeat and volume. Standard mode shows those controls without the playlist; playlist mode also shows track rows. Multiple views may subscribe to one player; destroying a view does not destroy its controller. Playback, seek and volume retain native button/range semantics. Playback speed uses a custom controlled select-only combobox with keyboard and touch support. Track content is rendered as text. `state.currentArtwork` is the validated absolute artwork URL (or null) from the controller's resolution base. All views, including views mounted in another document, use it when `showArtwork` is enabled. Revalidating an artwork-only change publishes a new snapshot without restarting audio.
 
 ### Real waveform data

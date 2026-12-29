@@ -234,6 +234,27 @@ with sync_playwright() as playwright:
     assert same_source['stale'] is False, same_source
     print('PASS: same-source host retry suppresses stale native rejection, current error remains localized')
 
+    # Structural label objects (including class getters) customize only the
+    # documented labels; inherited invalid values still fail before mounting.
+    localized = page.evaluate('''()=>{
+      const p=createPlayer(), holder=document.createElement('div');host.append(holder);
+      let reads=0, unrelated=0, view;
+      class Labels {
+        get play(){reads++;return 'Lecture';}
+        get unrelated(){unrelated++;return 'ignored';}
+      }
+      try {
+        view=mount(holder,p,{labels:new Labels()});
+        const label=holder.querySelector('.audio-player__button--primary').getAttribute('aria-label');
+        const volume=holder.querySelector('.audio-player__volume').getAttribute('aria-label');
+        view.destroy();
+        let invalid='';
+        try{mount(holder,p,{labels:Object.create({play:42})});}catch(error){invalid=error.name;}
+        return {label,volume,reads,unrelated,invalid,children:holder.childElementCount};
+      }finally{view?.destroy();p.destroy();holder.remove();}
+    }''')
+    assert localized == {'label':'Lecture','volume':'Volume','reads':1,'unrelated':0,'invalid':'TypeError','children':0}, localized
+
     # Mount failure must release all window listeners and preserve host content.
     # A host may destroy a player synchronously while its view options are read.
     failed = page.evaluate('''()=>{
