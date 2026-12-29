@@ -516,19 +516,21 @@ export function bindAudioWaveforms(player, options) {
     const {currentTrack:track,currentSource:source,status}=player.state;
     return !disposed && job===candidate && candidate.reaction.controller!==null && !candidate.reaction.controller.signal.aborted && status!=='destroyed' && track!==null && track.id===candidate.id && source===candidate.source && track.waveform===undefined;
   }
-  function observe() {
+  /** @param {import('./player.js').PlayerState} [state] */
+  function observe(state=player.state) {
     if (disposed) return;
-    const {status,currentTrack:track,currentSource:source}=player.state;
+    const {status,currentTrack:track,currentSource:source}=state;
     if (status==='destroyed') { dispose(); return; }
-    if (!track || source===null || track.waveform!==undefined) { cancel(); return; }
-    if (job?.id===track.id && job.source===source) return;
-    cancel();
-    // Abort listeners run synchronously and may select another resource,
-    // supply peaks or destroy the player. Re-read the authoritative state
-    // before scheduling work, rather than installing a stale candidate.
-    const latest=player.state;
-    if(disposed||latest.status==='destroyed')return;
-    if(latest.currentTrack?.id!==track.id||latest.currentSource!==source||latest.currentTrack.waveform!==undefined)return;
+    // A prior subscriber can synchronously switch away and back before a
+    // notification reaches this binding. The intervening snapshot still
+    // retires the old occurrence, even if the latest source matches again.
+    const eligible=track!==null && source!==null && track.waveform===undefined;
+    if(job&&(!eligible||job.id!==track?.id||job.source!==source))cancel();
+    // Historical notifications establish invalidation, not admission. Only
+    // allocate when observing the current snapshot, not an already retired one.
+    // In particular, abort callbacks can synchronously select another
+    // resource, supply peaks or destroy the player.
+    if(disposed||state!==player.state||!eligible||job)return;
     const controller=new AbortController();
     /** @type {Job} */ const current={id:track.id,source,reaction:{controller,settled:false,callbacks:null}};job=current;
     let input=track;

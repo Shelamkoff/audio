@@ -40,6 +40,34 @@ test('binding analyzes only the selected track; edits preserve playback source a
   assert.equal(media.loads,loads); assert.equal(player.state.playlist.get('b').waveform,undefined);
   dispose(); player.destroy();
 });
+for(const initial of ['failed','pending']){
+  test('reentrant deselection and reselection invalidates a '+initial+' waveform job',async()=>{
+    const {player}=setup(),jobs=[],errors=[];
+    const off=player.subscribe(state=>{if(state.currentTrack?.id==='b')player.select('a');});
+    const dispose=bindAudioWaveforms(player,{
+      load(track,signal){
+        const job=defer();jobs.push({...job,id:track.id,signal});
+        if(initial==='failed'&&jobs.length===1)return Promise.reject(Error('temporarily unavailable'));
+        return job.promise;
+      },
+      onError(error){errors.push(error);}
+    });
+    try {
+      await tick();
+      player.setVolume(.5);await tick();
+      assert.equal(jobs.length,1,'ordinary updates must not retry the same occurrence');
+      player.select('b');await tick();
+      assert.deepEqual(jobs.map(job=>job.id),['a','a'],'retry A without starting superseded B');
+      assert.equal(jobs[0].signal.aborted,initial==='pending');
+      jobs[0].resolve([.1]);await tick();
+      assert.equal(player.state.currentTrack.waveform,undefined);
+      jobs[1].resolve([.8]);await tick();
+      assert.equal(player.state.currentTrack.id,'a');
+      assert.deepEqual(player.state.currentTrack.waveform,[.8]);
+      assert.equal(errors.length,initial==='failed'?1:0);
+    }finally{dispose();off();player.destroy();}
+  });
+}
 test('binding aborts replaced tracks and ignores late results, including same ID with new source', async () => {
   const {player}=setup(); const jobs=[];
   const dispose=bindAudioWaveforms(player,{load:(t,signal)=>{const job=defer();jobs.push({...job,t,signal});return job.promise;}});
