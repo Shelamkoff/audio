@@ -178,6 +178,64 @@ test('a queued request aborted immediately after being granted never reads its s
   assert.deepEqual(d.outcome,{value:[.5]});
 });
 
+for(const outcome of ['admit','cancel','cleanup failure']){
+  test('scheduler reserves FIFO admission before a reentrant signal cleanup: '+outcome,async t=>{
+    const originalAny=AbortSignal.any;AbortSignal.any=undefined;
+    t.after(()=>{AbortSignal.any=originalAny;});
+    const f=fixture(t);
+    const request=id=>f.request(id,false,new Blob([id]));
+    const a=request('a'),b=request('b');
+    await until(()=>f.native.length===2,'two native analyses');
+    const c=request('c');
+    const why=Error('canceled during grant'),failure=Error('listener cleanup failed');
+    let d,triggered=false,cleanups=0;
+    const signal=c.controller.signal,remove=signal.removeEventListener.bind(signal);
+    signal.removeEventListener=(type,listener,options)=>{
+      if(type==='abort')cleanups++;
+      if(type==='abort'&&!triggered){
+        triggered=true;
+        // Submit a new analysis synchronously while a waiting analysis is
+        // being granted. It must not bypass that grant's reserved slot.
+        d=request('d');
+        if(outcome==='cancel')c.controller.abort(why);
+        remove(type,listener,options);
+        if(outcome==='cleanup failure')throw failure;
+        return;
+      }
+      remove(type,listener,options);
+    };
+    await tick();
+    assert.deepEqual(f.native.map(job=>job.id),['a','b']);
+    f.native[0].settle();
+    await until(()=>f.native.length>=3,'a surviving request was admitted');
+    for(let i=0;i<4;i++)await tick();
+    assert.equal(triggered,true);
+    assert.deepEqual(f.native.map(job=>job.id),['a','b',outcome==='admit'?'c':'d']);
+    assert.equal(f.maximum,2);
+    assert.deepEqual(a.outcome,{value:[.5]});
+    if(outcome==='admit'){
+      f.native[1].settle();
+      await until(()=>f.native.length===4,'new waiter follows the previously queued analysis');
+      assert.deepEqual(f.native.map(job=>job.id),['a','b','c','d']);
+      f.native[2].settle();f.native[3].settle();
+    }else{
+      await until(()=>c.outcome!==null,'the canceled or failed grant settled');
+      assert.deepEqual(c.outcome,{error:outcome==='cancel'?why:failure});
+      assert.equal(cleanups,1,'a reentrant cancellation must not repeat grant cleanup');
+      f.native[1].settle();f.native[2].settle();
+    }
+    await Promise.all([a,b,c,d].map(entry=>entry.observed));
+    assert.deepEqual(b.outcome,{value:[.5]});
+    assert.deepEqual(d.outcome,{value:[.5]});
+    if(outcome==='admit')assert.deepEqual(c.outcome,{value:[.5]});
+    const next=request('next');
+    await until(()=>f.native.at(-1)?.id==='next','slots reusable after the reentrant grant');
+    f.native.at(-1).settle();await next.observed;
+    assert.deepEqual(next.outcome,{value:[.5]});
+    assert.equal(f.maximum,2);
+  });
+}
+
 test('native dependent signals promptly remove blocked-abort waiters without releasing active decoders',async t=>{
   const f=fixture(t);
   const a=f.request('a',true),b=f.request('b',true);

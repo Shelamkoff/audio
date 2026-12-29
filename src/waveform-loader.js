@@ -58,7 +58,10 @@ function acquireAnalysis(signal) {
   if(waitingAnalyses.size>=waitingLimit)throw new DOMException('Too many queued waveform analyses','QuotaExceededError');
   const events=cancellationEvents(signal);
   return new Promise((resolve,reject)=>{
+    let cleaned=false;
     const cleanup=()=>{
+      if(cleaned)return;
+      cleaned=true;
       waitingAnalyses.delete(grant);
       events?.removeEventListener('abort',abort);
     };
@@ -67,9 +70,19 @@ function acquireAnalysis(signal) {
       cleanup();reject(abortReason(signal));
     };
     const grant=()=>{
-      cleanup();
-      if(signal?.aborted){reject(abortReason(signal));return;}
-      activeAnalyses++;resolve();
+      // Reserve before releasing the waiting listener: a host signal
+      // implementation may synchronously submit another analysis or abort.
+      activeAnalyses++;
+      try {
+        cleanup();
+        checkAborted(signal);
+        resolve();
+      } catch(error) {
+        // The rejected waiter never takes ownership in readWaveform.
+        // Leave the slot available for the release loop's next FIFO grant.
+        activeAnalyses--;
+        reject(error);
+      }
     };
     waitingAnalyses.add(grant);
     events?.addEventListener('abort',abort);
