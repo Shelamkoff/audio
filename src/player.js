@@ -134,7 +134,14 @@ function effectiveDuration(media) {
   if(duration!==0)return duration;
   const ranges=seekableRanges(media);
   if(!ranges)return NaN;
-  return media.currentTime>0 || (ranges.length>0 && ranges.end(ranges.length-1)>0) ? NaN : duration;
+  const position=media.currentTime;
+  // Preserve the native command's short circuit when position alone is
+  // already evidence that a zero duration is contradictory.
+  return durationFromSample(duration,position,position>0||ranges.length===0?0:ranges.end(ranges.length-1));
+}
+/** @param {number} duration @param {number} position @param {number|null} seekableEnd */
+function durationFromSample(duration,position,seekableEnd) {
+  return duration===0 && (seekableEnd===null || position>0 || seekableEnd>0)?NaN:duration;
 }
 /**
  * Some native pipelines resume after a seek but defer the playing event
@@ -347,15 +354,18 @@ export class AudioPlayer {
       if(!nativeSeekable||nativeSeekable.length===0)this.#clearScrub();
       else this.#scrub.time=this.#seekTarget(this.#scrub.time,nativeSeekable);
     }
-    const duration = active ? effectiveDuration(media) : NaN;
     const position=active?media.currentTime:0;
+    const seekable=nativeSeekable?readRanges(nativeSeekable,previous?.seekable??emptyRanges):emptyRanges;
+    // Interpret contradictory zero duration using the position and copied
+    // seekable ranges that this exact snapshot will publish, not new reads.
+    const duration = active ? durationFromSample(media.duration,position,nativeSeekable?seekable.at(-1)?.end??0:null) : NaN;
     /** @type {PlayerState} */
     const next = {
       playlist:this.#playlist,currentTrack:track,currentSource:source?.url??null,currentArtwork:source?.artworkUrl??null,currentIndex,status:this.#status,
       currentTime:Number.isFinite(position)?Math.max(0,position):0,
       duration:Number.isFinite(duration) ? duration : null,isLive:duration === Infinity,
       buffered:active ? readRanges(media.buffered,previous?.buffered ?? emptyRanges) : emptyRanges,
-      seekable:nativeSeekable ? readRanges(nativeSeekable,previous?.seekable ?? emptyRanges) : emptyRanges,
+      seekable,
       buffering:this.#buffering,seeking:active && this.#status!=='error' && !media.error && media.seeking,scrubTime:this.#scrub?.time ?? null,playPending:this.#pending !== null,
       volume:media?.volume ?? previous?.volume ?? 1,muted:media?.muted ?? previous?.muted ?? false,playbackRate:media?.playbackRate ?? previous?.playbackRate ?? 1,
       repeat:this.#repeat,shuffle:this.#order.shuffle,canNext:this.#order.adjacent(this.#selected,1,this.#repeat) !== null,canPrevious:this.#order.adjacent(this.#selected,-1,this.#repeat) !== null,error:this.#error

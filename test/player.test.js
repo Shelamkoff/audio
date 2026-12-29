@@ -1599,3 +1599,93 @@ test('the player accepts playlists with precomputed waveform data without Object
     player?.destroy();
   }
 });
+
+test('zero-duration snapshots interpret the same native range and position sample they publish', () => {
+  const cases=[
+    { name:'contracting range', first:[[0,5]], second:[], times:[0,0], duration:0, expected:null },
+    { name:'expanding range', first:[], second:[[0,5]], times:[0,0], duration:0, expected:0 },
+    { name:'advancing position', first:[], second:[], times:[0,2], duration:0, expected:0 },
+    { name:'retreating position', first:[], second:[], times:[2,0], duration:0, expected:null },
+    { name:'stable empty', first:[], second:[], times:[0,0], duration:0, expected:0 },
+    { name:'stable positive range', first:[[0,5]], second:[[0,5]], times:[0,0], duration:0, expected:null },
+    { name:'stable positive position', first:[], second:[], times:[2,2], duration:0, expected:null },
+    { name:'known native duration', first:[[0,5]], second:[], times:[2,0], duration:12, expected:12 },
+    { name:'unknown native duration', first:[[0,5]], second:[], times:[2,0], duration:NaN, expected:null },
+    { name:'live native duration', first:[[20,25]], second:[], times:[22,0], duration:Infinity, expected:null },
+  ];
+  for(const sample of cases){
+    const {player,media}=setup(list('a'));
+    try {
+      media.ready(10);media.duration=sample.duration;
+      let rangeReads=0,timeReads=0;
+      Object.defineProperty(media,'seekable',{configurable:true,get(){return ranges(...(rangeReads++===0?sample.first:sample.second));}});
+      Object.defineProperty(media,'currentTime',{configurable:true,get(){return sample.times[Math.min(timeReads++,1)];}});
+      const delivered=[];player.subscribe(state=>delivered.push(state));
+      player.setVolume(.8);
+      assert.equal(delivered.length,1,sample.name);
+      const state=delivered[0];
+      assert.equal(state.duration,sample.expected,sample.name);
+      assert.equal(state.currentTime,sample.times[0],sample.name);
+      assert.deepEqual(state.seekable,sample.first.map(([start,end])=>({start,end})),sample.name);
+      assert.equal(state.isLive,sample.duration===Infinity,sample.name);
+      assert.equal(rangeReads,1,`${sample.name}: range read once`);
+      assert.equal(timeReads,1,`${sample.name}: playhead read once`);
+      assert.equal(state,player.state,sample.name);
+      assert.ok(Object.isFrozen(state)&&Object.isFrozen(state.seekable)&&state.seekable.every(Object.isFrozen));
+    }finally{
+      Object.defineProperty(media,'seekable',{configurable:true,writable:true,value:ranges()});
+      Object.defineProperty(media,'currentTime',{configurable:true,writable:true,value:0});
+      player.destroy();
+    }
+  }
+});
+
+test('zero-duration snapshot reentry preserves each published native sample and its scrub bounds', () => {
+  const {player,media}=setup(list('a'));
+  try {
+    media.ready(0,ranges([0,5]));
+    const scrub=player.beginScrub();scrub.preview(4);
+    let rangeReads=0,timeReads=0;
+    Object.defineProperty(media,'seekable',{configurable:true,get(){return rangeReads++===0?ranges([0,2]):ranges();}});
+    Object.defineProperty(media,'currentTime',{configurable:true,get(){timeReads++;return 0;}});
+    const states=[];
+    player.subscribe(state=>{
+      states.push(state);
+      if(state.volume===.8)player.setVolume(.6);
+    });
+    player.setVolume(.8);
+    assert.equal(states.length,2);
+    assert.equal(states[0].duration,null);
+    assert.deepEqual(states[0].seekable,[{start:0,end:2}]);
+    assert.equal(states[0].scrubTime,2);
+    assert.equal(states[0].isLive,false);
+    assert.equal(states[1].duration,0);
+    assert.deepEqual(states[1].seekable,[]);
+    assert.equal(states[1].scrubTime,null);
+    assert.equal(rangeReads,2);assert.equal(timeReads,2);
+    assert.equal(player.state,states[1]);
+    assert.deepEqual(states[0].seekable,[{start:0,end:2}]);
+  }finally{
+    Object.defineProperty(media,'seekable',{configurable:true,writable:true,value:ranges()});
+    Object.defineProperty(media,'currentTime',{configurable:true,writable:true,value:0});
+    player.destroy();
+  }
+});
+
+test('native zero duration at HAVE_NOTHING remains unknown without querying seekable', () => {
+  const {player,media}=setup(list('a'));
+  try {
+    media.duration=0;media.readyState=0;
+    let reads=0;
+    Object.defineProperty(media,'seekable',{configurable:true,get(){reads++;throw new Error('seekable before metadata');}});
+    player.setVolume(.8);
+    assert.equal(player.state.duration,null);
+    assert.equal(player.state.isLive,false);
+    assert.equal(player.state.currentTime,0);
+    assert.deepEqual(player.state.seekable,[]);
+    assert.equal(reads,0);
+  }finally{
+    Object.defineProperty(media,'seekable',{configurable:true,writable:true,value:ranges()});
+    player.destroy();
+  }
+});
