@@ -252,7 +252,12 @@ export function createChoice(doc,label,onSelect) {
       highlight(target);return;
     }
     if(key.length===1){
-      event.preventDefault();if(!opened)open();
+      event.preventDefault();
+      const startingRevision=revision;
+      if(!opened)open();
+      // A canceled opening has no search session. A synchronous host update
+      // during focus or beforetoggle owns the new selection.
+      if(!opened||startingRevision!==revision)return;
       const now=Date.now(),letter=key.toLocaleLowerCase();
       search=now-searchedAt>600?letter:search+letter;searchedAt=now;
       const cycle=search.length>1&&[...search].every(c=>c===letter);

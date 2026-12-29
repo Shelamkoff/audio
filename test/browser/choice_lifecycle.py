@@ -87,6 +87,18 @@ with sync_playwright() as playwright:
         page.evaluate('c.close()')
         assert page.evaluate('choiceClosed()')
 
+        # A canceled opening must not leave a typeahead prefix for the next one.
+        assert page.evaluate("""()=>{
+          reset();
+          const type=key=>c.trigger.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+          panel().addEventListener('beforetoggle',e=>e.preventDefault(),{once:true});
+          type('a');
+          if(!choiceClosed())return false;
+          type('b');
+          return panel().querySelector('[data-active]')?.textContent==='Beta';
+        }"""), 'canceled typeahead leaked into the next opening'
+        page.evaluate('c.close()')
+
         # Destroy, disable and explicit close are all legal during host focus
         # or native beforetoggle callbacks. None may leak open-lifetime state.
         for action in ('destroy','disable','close'):
@@ -97,6 +109,14 @@ with sync_playwright() as playwright:
             page.evaluate('reset()')
             page.evaluate("action=>{panel().addEventListener('beforetoggle',e=>{if(e.newState!=='open')return;if(action==='destroy')c.destroy();else if(action==='disable')c.update(options,'a',true);else c.close()},{once:true});c.trigger.click()}", action)
             assert page.evaluate("choiceClosed()&&!panel().matches(':popover-open')"), action
+        # A controlled update during keyboard opening also wins over typeahead.
+        assert page.evaluate("""()=>{
+          reset();
+          panel().addEventListener('beforetoggle',()=>c.update(options,'b'),{once:true});
+          c.trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'a',bubbles:true,cancelable:true}));
+          return panel().querySelector('[data-active]')?.textContent==='Beta';
+        }"""), 'stale typeahead overrode the controlled selection'
+        page.evaluate('c.close()')
         # Selection is controlled by the host. A synchronous value update
         # during opening must not leave the old choice highlighted.
         page.evaluate("reset();panel().addEventListener('beforetoggle',e=>{if(e.newState==='open')c.update(options,'b')},{once:true});c.trigger.click()")
