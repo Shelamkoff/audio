@@ -310,6 +310,7 @@ export function mountAudioPlayer(holder, player, options = {}) {
     const structural=!oldTracks || oldTracks.length!==tracks.length || tracks.some((track,i)=>track.id!==oldTracks[i]?.id);
     const focused=treeFocus(), documentFocus=doc.activeElement;
     const focusedId=focused && list.contains(focused) && 'dataset' in focused ? /** @type {HTMLElement} */ (focused).dataset.trackId : undefined;
+    const hadDocumentFocus=Boolean(structural&&focusedId&&doc.hasFocus());
     const enclosingFocus=structural&&focusedId?enclosingShadowFocus():[];
     /** @type {HTMLLIElement[]|null} */ const ordered=structural?[]:null;
     const retained=structural?new Set():null;
@@ -386,7 +387,9 @@ export function mountAudioPlayer(holder, player, options = {}) {
       }finally{
         for(const root of focusRoots)root.removeEventListener('focusin',rememberFocus,true);
       }
-      if (focusedId && !disposed && state.status!=='destroyed') {
+      // Inactive embedded documents can retain a local activeElement. Do
+      // not move focus into a frame that the host left during the DOM edit.
+      if (focusedId && hadDocumentFocus && doc.hasFocus() && !disposed && state.status!=='destroyed') {
         const currentFocus=treeFocus(), outerFocus=doc.activeElement;
         // Restore only focus lost through moving/removing a row. Do not steal
         // focus that a synchronous host blur handler moved to another control.

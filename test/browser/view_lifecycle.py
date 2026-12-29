@@ -236,6 +236,66 @@ with sync_playwright() as playwright:
             assert result['currentFocused'] and result['order']==['a'], result
     print('PASS: nested shadow playlist focus restoration respects intermediate host redirection and releases temporary capture')
 
+    # When a row lives in an embedded document, its own activeElement may
+    # return to body even though the host explicitly focused another document.
+    # The native focus chain, not a parent-frame traversal, owns restoration.
+    def frame_focus(action, destination, initially_focused=True):
+        return page.evaluate('''({action,destination,initiallyFocused})=>{
+          reset();
+          const frame=document.createElement('iframe'), sibling=document.createElement('iframe');
+          document.body.append(frame,sibling);
+          const doc=frame.contentDocument,other=sibling.contentDocument;
+          const ownerControl=doc.createElement('button'),otherControl=other.createElement('button');
+          const frameHolder=doc.createElement('main');
+          doc.body.append(ownerControl,frameHolder);other.body.append(otherControl);
+          const embedded=mountView(frameHolder,player);
+          try{
+            const embeddedRoot=frameHolder.querySelector('.audio-player');
+            const getRow=id=>embeddedRoot.querySelector('[data-track-id="'+id+'"]');
+            const original=getRow('b');original.focus();
+            if(doc.activeElement!==original||document.activeElement!==frame||!doc.hasFocus())
+              throw Error('fixture failed to focus the embedded row');
+            const target=destination==='parent'?outside:destination==='sibling'?otherControl:
+              destination==='owner'?ownerControl:destination==='view'?row('a'):null;
+            let redirected=0,focusedDuring=false;
+            if(!initiallyFocused){
+              outside.focus();
+              if(doc.hasFocus()||document.activeElement!==outside)throw Error('fixture failed to leave embedded document');
+            }else if(target)original.addEventListener('blur',()=>{
+              redirected++;target.focus();focusedDuring=target.matches(':focus');
+            },{once:true});
+            const playlist=player.state.playlist;
+            player.setPlaylist(action==='move'?playlist.withMovedTrack('b',0):
+              action==='remove'?playlist.withoutTrack('b'):new playlist.constructor());
+            const fallback=action==='move'?original:action==='remove'?getRow('a'):
+              embeddedRoot.querySelector('.audio-player__rate');
+            return {redirected,focusedDuring,targetFocused:target?.matches(':focus')??false,
+              outsideFocused:document.activeElement===outside,
+              embeddedFocused:document.activeElement===frame&&doc.hasFocus(),
+              fallbackFocused:doc.activeElement===fallback&&doc.hasFocus()};
+          }finally{embedded.destroy();frame.remove();sibling.remove();}
+        }''',{'action':action,'destination':destination,'initiallyFocused':initially_focused})
+
+    for action in ('move','remove','empty'):
+        for destination in ('none','parent','sibling','owner','view'):
+            # The parent view's row is itself removed when the list is emptied.
+            if action=='empty' and destination=='view':
+                continue
+            result=frame_focus(action,destination)
+            if destination=='none':
+                assert result['embeddedFocused'] and result['fallbackFocused'], (action,destination,result)
+            else:
+                if browser.browser_type.name=='chromium':
+                    assert result['redirected']==1, (action,destination,result)
+                if result['redirected']:
+                    assert result['focusedDuring'] and result['targetFocused'] and not result['fallbackFocused'], (action,destination,result)
+                    assert result['embeddedFocused']==(destination=='owner'), (action,destination,result)
+                else:
+                    assert result['embeddedFocused'] and result['fallbackFocused'], (action,destination,result)
+        result=frame_focus(action,'none',False)
+        assert result['outsideFocused'] and not result['embeddedFocused'] and not result['fallbackFocused'], (action,result)
+    print('PASS: playlist focus never restores across an explicit document focus change')
+
     # beginScrub publishes synchronously. A host may destroy the view or move
     # focus while the session handle is still being returned to its caller.
     for mode in ('destroy', 'blur'):
