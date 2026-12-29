@@ -289,7 +289,11 @@ export function createChoice(doc,label,onSelect) {
     if(!selection)throw new TypeError('Selected choice is missing');
     const valueChanged=value!==selected;
     if(changed||valueChanged||trigger.disabled!==disabled)revision++;
+    const updatingRevision=revision;
     value=selected;trigger.disabled=disabled;
+    // Native disabling can synchronously blur the focused trigger and close
+    // its popover. A newer controlled update in those callbacks owns the UI.
+    if(disposed||revision!==updatingRevision)return;
     if(display.textContent!==selection.label)display.textContent=selection.label;
     if(changed){
       choices=options.map(choice=>({...choice}));
@@ -305,7 +309,8 @@ export function createChoice(doc,label,onSelect) {
     if(disabled){close();return;}
     if(opened&&(changed||valueChanged)){
       const index=choices.findIndex(choice=>choice.value===(valueChanged?selected:oldActive));
-      place();highlight(index<0?choices.findIndex(choice=>choice.value===value):index);
+      place();
+      if(!disposed&&opened&&revision===updatingRevision)highlight(index<0?choices.findIndex(choice=>choice.value===value):index);
     }
   }
   return {element,trigger,update,close,destroy(){if(disposed)return;disposed=true;close();lifetime.abort();element.remove();nodes=[];choices=[];}};

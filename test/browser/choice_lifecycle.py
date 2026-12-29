@@ -68,6 +68,60 @@ with sync_playwright() as playwright:
     page.evaluate('reset()')
     print('PASS: primary trigger activation preserves focus until click closes the menu')
 
+    # Disabling the focused native button synchronously dispatches blur.
+    # A host's newer controlled update during that dismissal owns every field,
+    # not merely the selected option or enabled flag.
+    for fallback in (False, True):
+        page.evaluate('''fallback=>{
+          const original=HTMLElement.prototype.showPopover;
+          try{if(fallback)HTMLElement.prototype.showPopover=undefined;reset();}
+          finally{HTMLElement.prototype.showPopover=original;}
+          selected.length=0;
+        }''', fallback)
+        control=page.get_by_role('combobox', name='Selection')
+        control.click();page.keyboard.press('End')
+        assert page.evaluate("""()=>{
+          c.update(options,'a');
+          return c.trigger.getAttribute('aria-expanded')==='true'&&
+            c.trigger.textContent==='Alpha'&&panel().querySelector('[data-active]').textContent==='Beta'&&
+            panel().querySelector('[aria-selected=true]').textContent==='Alpha'&&selected.length===0;
+        }"""), 'unchanged controlled update reset the open preview'
+        result=page.evaluate("""async()=>{
+          let callbacks=0;
+          const latest=[{value:'x',label:'Xray'},{value:'y',label:'Yankee'}];
+          c.trigger.addEventListener('blur',()=>{callbacks++;c.update(latest,'y',false)},{once:true});
+          c.update(options,'b',true);
+          // Some engines defer focus fixup until the next task. If necessary,
+          // move native focus outside explicitly; the newer update must win
+          // when blur is synchronous and when it is delivered later.
+          if(callbacks===0){document.querySelector('#outside').focus();await new Promise(resolve=>setTimeout(resolve,0));}
+          return {callbacks,label:c.trigger.textContent,disabled:c.trigger.disabled,
+            options:[...panel().querySelectorAll('[role=option]')].map(e=>e.textContent),
+            selected:panel().querySelector('[aria-selected=true]')?.textContent,
+            closed:choiceClosed(),commits:[...selected]};
+        }""")
+        assert result=={'callbacks':1,'label':'Yankee','disabled':False,'options':['Xray','Yankee'],
+            'selected':'Yankee','closed':True,'commits':[]}, (fallback,result)
+        page.evaluate('c.destroy()')
+    page.evaluate('reset()')
+    if page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"):
+        page.get_by_role('combobox', name='Selection').click();page.keyboard.press('End')
+        result=page.evaluate("""()=>{
+          let callbacks=0;
+          const latest=[{value:'x',label:'Xray'},{value:'y',label:'Yankee'}];
+          panel().addEventListener('beforetoggle',e=>{
+            if(e.newState==='closed'){callbacks++;c.update(latest,'y',false);}
+          },{once:true});
+          c.update(options,'b',true);
+          return {callbacks,label:c.trigger.textContent,disabled:c.trigger.disabled,
+            selected:panel().querySelector('[aria-selected=true]')?.textContent,
+            closed:choiceClosed(),commits:[...selected]};
+        }""")
+        assert result=={'callbacks':1,'label':'Yankee','disabled':False,'selected':'Yankee',
+            'closed':True,'commits':[]}, result
+        page.evaluate('c.destroy();reset()')
+    print('PASS: newer controlled value/options and enabled state win during native disable dismissal')
+
     if page.evaluate("typeof HTMLElement.prototype.showPopover==='function'"):
         # A host is allowed to cancel beforetoggle. A hidden panel may not
         # publish an expanded combobox or create an active descendant.
