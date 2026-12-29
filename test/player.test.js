@@ -1585,3 +1585,17 @@ test('a fulfilled play at EOF also succeeds without a preceding playing notifica
     assert.equal(player.state.status, 'playing');
   } finally { player.destroy(); }
 });
+
+test('the player accepts playlists with precomputed waveform data without Object.hasOwn', () => {
+  const hasOwn = Object.hasOwn;
+  let player;
+  try {
+    Object.hasOwn = undefined;
+    const playlist = new Playlist([{ id: 'a', src: '/a.wav', waveform: [0, .75] }]);
+    ({ player } = setup(playlist));
+    assert.deepEqual(player.state.currentTrack.waveform, [0, .75]);
+  } finally {
+    Object.hasOwn = hasOwn;
+    player?.destroy();
+  }
+});

@@ -35,7 +35,7 @@ function normalizeOptions(options) {
   if (!labels || typeof labels !== 'object' || Array.isArray(labels)) throw new TypeError('Invalid player labels');
   const text = {...defaults};
   for (const key of /** @type {(keyof PlayerLabels)[]} */ (Object.keys(defaults))) {
-    if (!Object.hasOwn(labels,key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(labels,key)) continue;
     const value = labels[key];
     if (typeof value !== 'string' || value.trim() === '') throw new TypeError('Invalid label: ' + key);
     text[key] = value;

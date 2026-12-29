@@ -54,7 +54,7 @@ export function resolveMediaUrl(input, base = validationBase) {
  */
 export function createTrack(input) {
   if (typeof input !== 'object' || input === null || Array.isArray(input) ||
-      !Object.hasOwn(input, 'id') || !Object.hasOwn(input, 'src')) {
+      !Object.prototype.hasOwnProperty.call(input, 'id') || !Object.prototype.hasOwnProperty.call(input, 'src')) {
     throw new TypeError('Expected a track record with own id and src properties');
   }
   if (canonicalTracks.has(input)) return input;
@@ -64,7 +64,7 @@ export function createTrack(input) {
   /** @type {TrackInput} */
   const track = { id, src: src.trim() };
   for (const key of /** @type {const} */ (['title', 'artist', 'album', 'artwork'])) {
-    if (!Object.hasOwn(input, key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
     const value = input[key];
     if (value === undefined) continue;
     if (typeof value !== 'string') throw new TypeError('Expected ' + key + ' to be a string');
@@ -75,7 +75,7 @@ export function createTrack(input) {
       track[key] = value;
     }
   }
-  if (Object.hasOwn(input, 'waveform')) {
+  if (Object.prototype.hasOwnProperty.call(input, 'waveform')) {
     const values = input.waveform;
     if (values !== undefined) track.waveform = normalizeWaveform(values);
   }
@@ -103,7 +103,7 @@ export class Playlist {
     /** @type {Map<string, number>} */
     const index = new Map();
     for (let i = 0; i < length; i++) {
-      if (!Object.hasOwn(tracks, i)) throw new TypeError('Playlist cannot contain holes');
+      if (!Object.prototype.hasOwnProperty.call(tracks, i)) throw new TypeError('Playlist cannot contain holes');
       const track = createTrack(tracks[i]);
       if (index.has(track.id)) throw new TypeError('Duplicate track ID');
       index.set(track.id, i);

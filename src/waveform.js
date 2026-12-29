@@ -19,7 +19,7 @@ export function normalizeWaveform(values) {
   /** @type {number[]} */
   const peaks = [];
   for (let i = 0; i < length; i++) {
-    if (!Object.hasOwn(values, i)) throw new TypeError('Invalid waveform peak');
+    if (!Object.prototype.hasOwnProperty.call(values, i)) throw new TypeError('Invalid waveform peak');
     const value = values[i];
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) throw new TypeError('Invalid waveform peak');
     peaks.push(value);
@@ -45,7 +45,7 @@ export function createWaveformPeaks(channels, bins = 96) {
   const inputs = [];
   let length = 0;
   for (let i = 0; i < channelCount; i++) {
-    if(!Object.hasOwn(channels,i))throw new TypeError('Expected equal-length Float32Array channels');
+    if(!Object.prototype.hasOwnProperty.call(channels,i))throw new TypeError('Expected equal-length Float32Array channels');
     const channel = channels[i];
     if (!channel || typedArrayTag?.call(channel) !== 'Float32Array') throw new TypeError('Expected equal-length Float32Array channels');
     const samples = typedArrayLength?.call(channel);

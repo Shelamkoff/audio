@@ -85,7 +85,7 @@ const mutants=[
   ['playlist.js','rebuild the immutable index on metadata edits','next.#index = this.#index;','next.#index = new Map(this.#index);'],
   ['playlist.js','expose mutable tracks after a metadata edit','next.#tracks = Object.freeze(copy);','next.#tracks = copy;'],
   ['waveform.js','accept invalid PCM channel count',"if(!Number.isSafeInteger(channelCount)||channelCount<1||channelCount>0xffffffff)throw new TypeError('Expected PCM channels');",'if(channelCount===0)throw new TypeError(\'Expected PCM channels\');'],
-  ['waveform.js','read an inherited PCM channel before checking ownership',"if(!Object.hasOwn(channels,i))throw new TypeError('Expected equal-length Float32Array channels');\n    const channel = channels[i];","const channel = channels[i];\n    if(!Object.hasOwn(channels,i))throw new TypeError('Expected equal-length Float32Array channels');"],
+  ['waveform.js','read an inherited PCM channel before checking ownership',"if(!Object.prototype.hasOwnProperty.call(channels,i))throw new TypeError('Expected equal-length Float32Array channels');\n    const channel = channels[i];","const channel = channels[i];\n    if(!Object.prototype.hasOwnProperty.call(channels,i))throw new TypeError('Expected equal-length Float32Array channels');"],
   ['waveform.js','ignore negative PCM peaks','Math.max(peak, Math.abs(sample))','Math.max(peak, sample)'],
   ['waveform.js','omit amplitude clipping','peaks[i] = Math.min(1, peak);','peaks[i] = peak;'],
   ['waveform.js','lose samples at fractional bin boundaries','Math.floor((i + 1) * length / count)','Math.floor(length / count) * (i + 1)'],
