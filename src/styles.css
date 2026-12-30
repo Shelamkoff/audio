@@ -144,7 +144,8 @@
 .audio-choice { position: relative; display: inline-flex; min-width: 0; font: inherit; }
 .audio-choice__trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; font: inherit; color: inherit; background: var(--audio-select-bg, var(--audio-surface, var(--_audio-surface, color-mix(in srgb, CanvasText 9%, Canvas)))); min-height: var(--audio-secondary-control-size, 32px); min-width: 0; max-width: 100%; padding: 4px 8px; border: 0; border-radius: var(--audio-select-radius, 6px); cursor: pointer; }
 .audio-choice__value { font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; max-width: 12ch; }
-.audio-choice__arrow { width: 7px; height: 7px; border-inline-end: 1.5px solid currentColor; border-block-end: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); flex: none; }
+/* Placement follows writing direction; the strokes of the symbols do not. */
+.audio-choice__arrow { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); flex: none; }
 .audio-choice__trigger[aria-expanded="true"] .audio-choice__arrow { transform: translateY(2px) rotate(225deg); }
 .audio-choice__trigger:focus { outline: none; }
 .audio-choice__trigger:focus-visible { box-shadow: inset 0 -3px 0 var(--audio-focus, var(--audio-accent, var(--_audio-accent, currentColor))); }
@@ -158,7 +159,7 @@
 /* Active descendant and committed selection are separate states. Use a
    contrast-bearing fill for keyboard navigation, not an inset border. */
 .audio-choice__option[data-active] { background: var(--audio-select-active-bg, var(--audio-accent, var(--_audio-accent, CanvasText))); color: var(--audio-select-active-text, var(--audio-on-accent, var(--_audio-on-accent, Canvas))); }
-.audio-choice__check { width: 6px; height: 11px; border-inline-end: 2px solid currentColor; border-block-end: 2px solid currentColor; transform: rotate(45deg) translateY(-1px); flex: none; visibility: hidden; color: var(--audio-accent, var(--_audio-accent, currentColor)); margin-inline-end: 2px; }
+.audio-choice__check { width: 6px; height: 11px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-1px); flex: none; visibility: hidden; color: var(--audio-accent, var(--_audio-accent, currentColor)); margin-inline-end: 2px; }
 .audio-choice__option[aria-selected="true"] .audio-choice__check { visibility: visible; }
 .audio-choice__option[data-active] .audio-choice__check { color: currentColor; }
 .audio-player__rate-wrap { font-size: var(--audio-secondary-size, .875em); }

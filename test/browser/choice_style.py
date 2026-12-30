@@ -1,5 +1,6 @@
 """Borderless option states using the actual selector and shipped stylesheet."""
 import os
+from base64 import b64encode
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from launch import launch_browser
@@ -125,8 +126,54 @@ def exercise(page, theme, fallback=False, custom=False, forced=False):
     return round(active_contrast, 2)
 
 
+def glyph_ink(page, glyph):
+    # Read the painted mark, not its element box (which also includes the
+    # transparent half of the rotated square). No stored screenshots needed.
+    png = b64encode(glyph.screenshot()).decode('ascii')
+    return page.evaluate("""async png => {
+      const image = new Image(); image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width; canvas.height = image.height;
+      const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let left = image.width, top = image.height, right = -1, bottom = -1;
+      for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
+        const i = (y * image.width + x) * 4;
+        if (data[i] > 175 && data[i + 1] < 105 && data[i + 2] > 175) {
+          left = Math.min(left,x); top = Math.min(top,y);
+          right = Math.max(right,x); bottom = Math.max(bottom,y);
+        }
+      }
+      return [right - left + 1, bottom - top + 1];
+    }""", png)
+
+
+def directional_glyphs(browser):
+    page = browser.new_page(viewport={'width': 320, 'height': 500}, device_scale_factor=3)
+    try:
+        for direction in ('ltr', 'rtl'):
+            mount(page, 'light')
+            page.evaluate("d => document.documentElement.dir = d", direction)
+            page.add_style_tag(content='.audio-choice__check,.audio-choice__arrow{color:#f0f!important}')
+            control = page.get_by_role('combobox', name='Playback speed')
+            arrow = control.locator('.audio-choice__arrow')
+            closed = glyph_ink(page, arrow)
+            control.click()
+            opened = glyph_ink(page, arrow)
+            check = glyph_ink(page, page.get_by_role('option', selected=True).locator('.audio-choice__check'))
+            # The down/up chevrons and selection tick are all wider than tall;
+            # RTL mirrors their placement, not these non-directional symbols.
+            for mark, (width, height) in zip(('closed', 'open', 'check'), (closed, opened, check)):
+                assert width > height > 0, (direction, mark, width, height)
+            page.evaluate('choice.destroy()')
+    finally:
+        page.close()
+
+
 with sync_playwright() as playwright:
     browser = launch_browser(playwright)
+    directional_glyphs(browser)
     page = browser.new_page(viewport={'width':320,'height':500})
     page.set_default_timeout(5000)
     errors=[];page.on('pageerror', lambda error: errors.append(str(error)))
