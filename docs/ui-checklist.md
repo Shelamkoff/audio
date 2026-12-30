@@ -20,7 +20,7 @@ The player uses a shared native media controller. The layout, theme and timeline
 | Progress | Custom 6 px rail, 14 px thumb, active/buffered/remaining colors; volume 4 px/12 px. Pointer mapping uses the actual painted rail, including host-customized thumb dimensions | CSS and rendered screenshots |
 | Playlist | Stable keyed rows, 44 px minimum height, play/pause icon, current row surface and stronger title weight, current known duration only | browser interaction and source |
 | Theme | Explicit light/dark/system, actual demo canvas/text contrast, CSS token inheritance, individual view overrides | waveform and scrub browser tests |
-| Content fit | 320, 360, 480, 900 and 1200 px, 200% root text size with long title, no horizontal overflow | browser tests |
+| Content fit | 320, 360, 480, 900 and 1200 px, 200% root text size with long title, no horizontal overflow; narrow players reserve room for metadata with artwork and an exact non-preset speed | browser tests |
 | Focus | Keyboard cue visible, including a contrasting system-text outline on highlighted controls in forced colors; pointer focus unboxed, retained row focus across edits | browser tests |
 | Audio | 25 pointer movements or held-key autorepeat while paused, zero native seek writes; one paused write on release, resume once unless target is the end | instrumented actual HTMLMediaElement in browser |
 | Recovery | Escape, external selection, paused click, touch tap and stale sessions | controller and browser tests |

@@ -66,6 +66,61 @@ def drag_start(page, slider, start_fraction=.25):
 
 with sync_playwright() as playwright:
     browser = launch_browser(playwright)
+    # A finite, non-preset speed must not consume the track metadata at
+    # narrow widths, including when artwork and enlarged text are present.
+    fit=browser.new_page(viewport={'width':320,'height':1000})
+    fit.set_content('<style>body{margin:0;font-family:system-ui,sans-serif}</style><main></main>')
+    fit.add_style_tag(content=(root / 'src' / 'styles.css').read_text())
+    fit.evaluate(r'''async files=>{
+      const urls={};
+      for(const [name,source] of Object.entries(files)){
+        const linked=source.replace(/(from ['"])\.\/(.*?)['"]/g,(_,prefix,dependency)=>prefix+urls[dependency]+"'");
+        urls[name]=URL.createObjectURL(new Blob([linked],{type:'text/javascript'}));
+      }
+      const {Playlist,createAudioPlayer}=await import(urls['index.js']);
+      const {mountAudioPlayer}=await import(urls['view.js']);
+      for(const url of Object.values(urls))URL.revokeObjectURL(url);
+      // A one-second, silent, native PCM resource; no media getter doubles.
+      const bytes=new Uint8Array(44+16000),data=new DataView(bytes.buffer);
+      for(const [offset,label] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']])
+        for(const [index,char] of [...label].entries())bytes[offset+index]=char.charCodeAt(0);
+      data.setUint32(4,bytes.length-8,true);data.setUint32(16,16,true);
+      data.setUint16(20,1,true);data.setUint16(22,1,true);data.setUint32(24,8000,true);
+      data.setUint32(28,16000,true);data.setUint16(32,2,true);data.setUint16(34,16,true);
+      data.setUint32(40,16000,true);
+      const src=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+      const artwork=URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="blue"/></svg>'],{type:'image/svg+xml'}));
+      const player=createAudioPlayer({playlist:new Playlist([{id:'short',title:'Audio',src,artwork}])});
+      window.fitPlayer=player;let view;
+      window.fitMount=async ({layout,rate,scale,dir})=>{
+        view?.destroy();document.documentElement.style.fontSize=scale;document.documentElement.dir=dir;
+        player.setPlaybackRate(rate);
+        const host=document.querySelector('main');view=mountAudioPlayer(host,player,{layout,showArtwork:true});
+        const image=host.querySelector('img');await image.decode();
+        const title=host.querySelector('.audio-player__title'),value=host.querySelector('.audio-choice__value');
+        const metadata=title.parentElement,utilities=host.querySelector('.audio-player__utilities');
+        const m=metadata.getBoundingClientRect(),u=utilities.getBoundingClientRect();
+        return {rate:player.state.playbackRate,display:value.textContent,artwork:image.naturalWidth,
+          titleHeight:title.getBoundingClientRect().height,lineHeight:parseFloat(getComputedStyle(title).lineHeight),
+          labelOverflow:value.scrollWidth-value.clientWidth,overlap:Math.min(m.right,u.right)-Math.max(m.left,u.left),
+          overflow:host.firstElementChild.scrollWidth-host.firstElementChild.clientWidth};
+      };
+      window.fitDispose=()=>{view?.destroy();player.destroy();URL.revokeObjectURL(src);URL.revokeObjectURL(artwork)};
+    }''',files)
+    fit.wait_for_function("fitPlayer.state.status==='ready'")
+    for width in (320,360):
+        fit.set_viewport_size({'width':width,'height':1000})
+        for scale in ('100%','200%'):
+            for direction in ('ltr','rtl'):
+                for layout in ('compact','standard','playlist'):
+                    for rate in (1,4/3):
+                        result=fit.evaluate('fitMount',{'layout':layout,'rate':rate,'scale':scale,'dir':direction})
+                        assert result['rate']==rate and result['artwork']==8, result
+                        assert result['display']==fit.evaluate('(rate)=>String(rate)+"×"',rate), result
+                        assert result['titleHeight']<=result['lineHeight']+1, (width,scale,direction,layout,rate,result)
+                        assert result['labelOverflow']<=1 and result['overlap']<=0.75 and result['overflow']<=1, result
+    fit.evaluate('fitDispose()');fit.close()
+    print('PASS: narrow player metadata remains legible with artwork and exact custom speed, at enlarged text and in RTL')
     page = browser.new_page(viewport={'width': 900, 'height': 1100}, color_scheme='dark')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))

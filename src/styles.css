@@ -187,9 +187,12 @@
   .audio-player__lead { display: contents; }
   .audio-player__artwork { grid-area: artwork; }
   .audio-player__button--primary { grid-area: lead; }
-  .audio-player__utilities { justify-content: flex-end; flex-wrap: wrap; max-width: 8.5rem; }
+  /* Keep a meaningful metadata column when a custom speed has many digits
+     and enlarged text makes the utility group intrinsically wide. */
+  .audio-player__utilities { justify-content: flex-end; flex-wrap: wrap; max-width: min(8.5rem, 45cqi); }
   .audio-player__volume-group { margin-inline-start: 0; }
-  .audio-player__rate { max-width: 7rem; }
+  .audio-player__rate-wrap { max-width: 100%; }
+  .audio-player__rate { max-width: min(7rem, 100%); }
 }
 @media (forced-colors: active) {
   .audio-player__button--primary, .audio-player__button--primary:hover:not(:disabled) { background: Highlight; color: HighlightText; }
