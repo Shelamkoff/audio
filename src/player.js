@@ -8,7 +8,7 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{code:'aborted'|'network'|'decode'|'unsupported'|'not-allowed'|'unknown',message:string,recoverable:boolean}>} PlaybackFailure */
 /** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
 /** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentArtwork:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
-/** @typedef {(state:PlayerState)=>void} Listener */
+/** @typedef {(this:void,state:PlayerState)=>void} Listener */
 /** @typedef {{settle:((error?:PlaybackFailure)=>void)|null}} NativePlayReaction */
 /** @typedef {{promise:Promise<void>,resolve:()=>void,reject:(reason:unknown)=>void,reaction:NativePlayReaction,progress?:{position:number,end:number}}} Attempt */
 /** @typedef {{time:number,resume:boolean,actions:{preview:(seconds:number)=>void,finish:(commit:boolean)=>Promise<void>}|null}} Scrub */
@@ -382,11 +382,11 @@ export class AudioPlayer {
         this.#notifications[index]=undefined;
         if (!notification) continue;
         const {state,revision}=notification;
-        for (const [key, subscription] of [...this.#listeners]) {
+        for (const [key, {listener,after}] of [...this.#listeners]) {
           // Subscribers start after the snapshot that existed at registration,
           // including snapshots queued by a reentrant command.
-          if (revision<=subscription.after || !this.#listeners.has(key)) continue;
-          try { observeListener(subscription.listener(state), this.#onListenerError); }
+          if (revision<=after || !this.#listeners.has(key)) continue;
+          try { observeListener(listener(state), this.#onListenerError); }
           catch (error) { reportListenerError(this.#onListenerError, error); }
         }
         if (state.status === 'destroyed') {

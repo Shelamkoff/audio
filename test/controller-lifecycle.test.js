@@ -19,6 +19,19 @@ function setup(){
   return {player,media};
 }
 
+test('ordinary subscriber calls have no receiver; explicitly bound subscribers keep theirs',()=>{
+  const {player}=setup();
+  const seen=[];
+  const owner={};
+  function record(state){ seen.push([this,state.status,state.volume]); }
+  const off=player.subscribe(record);
+  player.subscribe(record.bind(owner));
+  player.setVolume(.5);
+  off();
+  player.destroy();
+  assert.deepEqual(seen,[[undefined,'loading',.5],[owner,'loading',.5],[owner,'destroyed',.5]]);
+});
+
 test('new subscriptions do not receive snapshots committed before registration',()=>{
   const {player}=setup();
   const existing=[],late=[];

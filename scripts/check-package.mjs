@@ -52,6 +52,8 @@ const off=player.subscribe((state:PlayerState)=>{
   // @ts-expect-error public state must be readonly
   state.volume=.5;
 });
+// @ts-expect-error subscribers requiring a receiver must be explicitly bound
+player.subscribe(function(this:{render():void},state){this.render();});
 // @ts-expect-error invalid waveform scale must fail
 mountAudioPlayer(document.createElement('div'),player,{waveformScale:'invalid'});
 // @ts-expect-error invalid layout must fail
