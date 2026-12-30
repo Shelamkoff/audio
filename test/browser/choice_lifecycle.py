@@ -201,6 +201,21 @@ with sync_playwright() as playwright:
         assert page.evaluate('choiceClosed()&&frameRuns===closedFrameRuns')
         page.evaluate('spacer.remove();c.trigger.click();c.destroy()')
         assert page.evaluate('choiceClosed()&&!c.trigger.isConnected')
+        # A host may dismiss the panel and activate its trigger in the same
+        # task, before the queued native toggle or next position frame.
+        page.evaluate('reset();c.trigger.click()')
+        page.keyboard.press('End')
+        assert page.evaluate("""()=>{
+          panel().hidePopover();
+          if(panel().matches(':popover-open'))return false;
+          c.trigger.click();
+          return panel().matches(':popover-open')&&c.trigger.getAttribute('aria-expanded')==='true'&&
+            panel().querySelector('[data-active]')?.textContent==='Alpha'&&selected.length===0;
+        }"""), 'first activation after completed native dismissal did not reopen'
+        page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        assert page.evaluate("panel().matches(':popover-open')&&c.trigger.matches(':focus')&&pendingFrames.size===1")
+        page.keyboard.press('Escape')
+        assert page.evaluate('choiceClosed()&&selected.length===0')
         # Reopening after an externally hidden popover leaves no stale state.
         page.evaluate('reset();c.trigger.click();panel().hidePopover()')
         page.wait_for_function('choiceClosed()')

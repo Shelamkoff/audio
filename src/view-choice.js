@@ -231,7 +231,12 @@ export function createChoice(doc,label,onSelect) {
   // before click, closing the popup and letting click reopen it.
   // Keep focus until the existing click handler performs the toggle.
   trigger.addEventListener('mousedown',event=>{if(opened&&event.button===0)event.preventDefault();},events);
-  trigger.addEventListener('click',()=>{if(opened)close();else open();},events);
+  trigger.addEventListener('click',()=>{
+    // A native dismissal takes effect before its queued toggle notification.
+    // End the old lifetime before opening the visibly closed choice again.
+    if(opened&&topLayer&&!panel.matches(':popover-open'))close();
+    if(opened)close();else open();
+  },events);
   trigger.addEventListener('blur',close,events);
   trigger.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
