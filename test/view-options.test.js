@@ -85,3 +85,38 @@ test('speed selector accepts printable shift-modified typeahead without selectin
     }
   }finally{player.destroy();}
 });
+
+test('undefined optional label values retain defaults without weakening validation',()=>{
+  let reads=0;
+  let unrelatedReads=0;
+  class Labels {
+    get play(){reads++;return undefined;}
+    get volume(){return 'Lautstärke';}
+    get unrelated(){unrelatedReads++;return 'ignored';}
+  }
+  const player=new AudioPlayer(new Media(),()=> 'https://example.test/');
+  try {
+    const variants=[
+      {play:undefined,volume:'Lautstärke'},
+      Object.create({play:undefined,volume:'Lautstärke'}),
+      new Labels()
+    ];
+    for(const labels of variants){
+      const holder=doc.createElement('div');
+      const view=mountAudioPlayer(holder,player,{layout:'standard',labels});
+      try{
+        const play=descendants(holder).find(node=>node.className?.includes('button--primary'));
+        const volume=descendants(holder).find(node=>node.className==='audio-player__volume');
+        assert.equal(play.getAttribute('aria-label'),'Play');
+        assert.equal(volume.getAttribute('aria-label'),'Lautstärke');
+      } finally {view.destroy();}
+    }
+    assert.equal(reads,1);
+    assert.equal(unrelatedReads,0);
+    for(const play of [null,42,'','   ']){
+      const holder=doc.createElement('div');
+      assert.throws(()=>mountAudioPlayer(holder,player,{labels:{play}}),/Invalid label: play/);
+      assert.equal(holder.childElementCount,0);
+    }
+  } finally {player.destroy();}
+});

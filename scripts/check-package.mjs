@@ -54,6 +54,10 @@ const off=player.subscribe((state:PlayerState)=>{
 });
 // @ts-expect-error subscribers requiring a receiver must be explicitly bound
 player.subscribe(function(this:{render():void},state){this.render();});
+const partialLabels=mountAudioPlayer(document.createElement('div'),player,{labels:{play:undefined,volume:'Loudness'}});
+partialLabels.destroy();
+// @ts-expect-error explicit null is not a label or an unspecified value
+mountAudioPlayer(document.createElement('div'),player,{labels:{play:null}});
 // @ts-expect-error invalid waveform scale must fail
 mountAudioPlayer(document.createElement('div'),player,{waveformScale:'invalid'});
 // @ts-expect-error invalid layout must fail

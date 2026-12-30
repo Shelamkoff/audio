@@ -255,6 +255,32 @@ with sync_playwright() as playwright:
     }''')
     assert localized == {'label':'Lecture','volume':'Volume','reads':1,'unrelated':0,'invalid':'TypeError','children':0}, localized
 
+    # Optional translations commonly come from a spread or class accessor.
+    # An undefined translation is unspecified; it must not prevent mounting.
+    partial_labels = page.evaluate('''()=>{
+      const p=createPlayer(), holder=document.createElement('div');host.append(holder);
+      let reads=0;
+      const outcomes=[];
+      class Labels {
+        get play(){reads++;return undefined;}
+        get volume(){return 'Lautstarke';}
+      }
+      try {
+        for(const labels of [{play:undefined,volume:'Lautstarke'},
+              Object.create({play:undefined,volume:'Lautstarke'}),new Labels()]){
+          const view=mount(holder,p,{labels});
+          try {
+            outcomes.push([holder.querySelector('.audio-player__button--primary').getAttribute('aria-label'),
+              holder.querySelector('.audio-player__volume').getAttribute('aria-label')]);
+          }finally{view.destroy();}
+        }
+        let invalid='';
+        try{mount(holder,p,{labels:{play:null}});}catch(error){invalid=error.name;}
+        return {outcomes,reads,invalid,children:holder.childElementCount};
+      }finally{p.destroy();holder.remove();}
+    }''')
+    assert partial_labels == {'outcomes': [['Play','Lautstarke']]*3, 'reads':1,'invalid':'TypeError','children':0}, partial_labels
+
     # Mount failure must release all window listeners and preserve host content.
     # A host may destroy a player synchronously while its view options are read.
     failed = page.evaluate('''()=>{

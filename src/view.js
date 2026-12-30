@@ -10,7 +10,7 @@ import { isReportedPlaybackFailure } from './player.js';
 /** @typedef {{play:string,pause:string,previous:string,next:string,seek:string,buffered:string,volume:string,mute:string,unmute:string,rate:string,repeat:string,repeatOff:string,repeatAll:string,repeatOne:string,shuffle:string,playlist:string,empty:string,untitled:string,live:string,loading:string,buffering:string,error:string,region:string,more:string,errorAborted:string,errorNetwork:string,errorDecode:string,errorUnsupported:string,errorNotAllowed:string,errorUnknown:string}} PlayerLabels */
 /** @typedef {'auto'|'light'|'dark'} PlayerTheme */
 /** @typedef {import('./view-graphics.js').WaveformScale} WaveformScale */
-/** @typedef {{layout?:'compact'|'standard'|'playlist',timeline?:'waveform'|'progress',waveformScale?:WaveformScale,theme?:PlayerTheme,labels?:Partial<PlayerLabels>,showArtwork?:boolean}} ViewOptions */
+/** @typedef {{layout?:'compact'|'standard'|'playlist',timeline?:'waveform'|'progress',waveformScale?:WaveformScale,theme?:PlayerTheme,labels?:Partial<Record<keyof PlayerLabels,string|undefined>>,showArtwork?:boolean}} ViewOptions */
 /** @typedef {{destroy():void,setTheme(theme:PlayerTheme):void}} AudioPlayerView */
 
 /** @type {Readonly<PlayerLabels>} */
@@ -39,6 +39,7 @@ function normalizeOptions(options) {
     // Read only recognized fields and capture each value once.
     if (!(key in labels)) continue;
     const value = labels[key];
+    if (value === undefined) continue;
     if (typeof value !== 'string' || value.trim() === '') throw new TypeError('Invalid label: ' + key);
     text[key] = value;
   }
