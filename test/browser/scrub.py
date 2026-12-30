@@ -309,6 +309,49 @@ with sync_playwright() as playwright:
     if os.environ.get('AUDIO_DARK_SCREENSHOT'):page.screenshot(path=os.environ['AUDIO_DARK_SCREENSHOT'],full_page=True)
     choose_theme(page,'light');page.evaluate('document.activeElement?.blur();window.scrollTo(0,0)')
     if os.environ.get('AUDIO_LIGHT_SCREENSHOT'):page.screenshot(path=os.environ['AUDIO_LIGHT_SCREENSHOT'],full_page=True)
+    # In forced colors, a highlighted control must contrast its keyboard
+    # outline against its own surface, not against the ordinary player only.
+    if os.environ.get('AUDIO_BROWSER', 'chromium') == 'chromium':
+        def composite(color, background):
+            parts = [float(part) for part in re.findall(r'[0-9.]+', color)]
+            alpha = parts[3] if len(parts) == 4 else 1
+            return [parts[i] * alpha + background[i] * (1 - alpha) for i in range(3)]
+
+        def contrast(a, b):
+            def brightness(rgb):
+                values = [value / 255 for value in rgb]
+                return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4)
+                           for w, v in zip((.2126, .7152, .0722), values))
+            a, b = brightness(a), brightness(b)
+            return (max(a, b) + .05) / (min(a, b) + .05)
+
+        choose_theme(page, 'auto')
+        for scheme in ('light', 'dark'):
+            page.emulate_media(forced_colors='active', color_scheme=scheme)
+            assert page.evaluate("matchMedia('(forced-colors: active)').matches")
+            page.keyboard.press('Tab')
+            for control in (compact.locator('.audio-player__button--primary'),
+                            expanded.locator('.audio-player__track[aria-current="true"]'),
+                            expanded.locator('.audio-player__track:not([aria-current])').first):
+                page.mouse.move(0, 0)
+                control.focus()
+                for hovered in (False, True):
+                    if hovered:
+                        control.hover()
+                    style = control.evaluate("""element => {
+                      const css=getComputedStyle(element);
+                      return {visible:element.matches(':focus-visible'),outline:css.outlineColor,
+                         width:css.outlineWidth,style:css.outlineStyle,offset:css.outlineOffset,
+                         bg:css.backgroundColor,root:getComputedStyle(element.closest('.audio-player')).backgroundColor};
+                    }""")
+                    surface = composite(style['root'], [255, 255, 255])
+                    bg = composite(style['bg'], surface)
+                    outline = composite(style['outline'], bg)
+                    ratio = contrast(bg, outline)
+                    assert style['visible'] and style['style'] == 'solid' and style['width'] == '2px' and style['offset'] == '-2px', (scheme, hovered, style)
+                    assert ratio >= 3, (scheme, hovered, ratio, style)
+        page.emulate_media(forced_colors='none')
+        print('PASS: highlighted and ordinary keyboard focus contrasts in both system palettes, including hover')
     assert not errors, errors
     page.evaluate('views.forEach(v=>v.destroy());player.destroy()')
     # Real touch tap on the transparent range must use the same transaction.

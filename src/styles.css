@@ -192,14 +192,16 @@
   .audio-player__rate { max-width: 7rem; }
 }
 @media (forced-colors: active) {
-  .audio-player__button--primary { background: Highlight; color: HighlightText; }
+  .audio-player__button--primary, .audio-player__button--primary:hover:not(:disabled) { background: Highlight; color: HighlightText; }
   .audio-player__waveform { color: GrayText; }
   .audio-player__waveform-played { color: Highlight; }
   .audio-player__playhead { background: Highlight; forced-color-adjust: none; }
   .audio-player__seek-area:not([data-pointer]):is(:has(.audio-player__seek:focus-visible),[data-keyboard]:has(.audio-player__seek:focus))::after { background: Highlight; forced-color-adjust: none; }
   .audio-player__button:focus-visible, .audio-player__rate:focus-visible, .audio-player__volume:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
   .audio-player__progress-rail { forced-color-adjust: none; }
-  .audio-player__track[aria-current="true"] { background: Highlight; color: HighlightText; }
+  .audio-player__track[aria-current="true"], .audio-player__track[aria-current="true"]:hover:not(:disabled) { background: Highlight; color: HighlightText; }
+  /* An inset Highlight outline disappears on an already highlighted control. */
+  .audio-player__button--primary:focus-visible, .audio-player__track[aria-current="true"]:focus-visible { outline-color: HighlightText; }
   .audio-player__track[aria-current="true"] .audio-player__track-artist, .audio-player__track[aria-current="true"] .audio-player__track-time { color: HighlightText; }
   .audio-player__seek-area, .audio-player__volume { --_audio-rail: GrayText; --_audio-fill: Highlight; --_audio-buffer-fill: GrayText; --_audio-knob-color: ButtonText; forced-color-adjust: none; }
 }
