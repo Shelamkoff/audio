@@ -473,7 +473,7 @@ async function readWaveform(source,options) {
 
 /** @typedef {import('./player.js').AudioPlayer} AudioPlayer */
 /** @typedef {import('./playlist.js').Track} Track */
-/** @typedef {{load:(track:Track,signal:AbortSignal,source:string)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(error:unknown,track:Track)=>void}} WaveformBindingOptions */
+/** @typedef {{load:(this:void,track:Track,signal:AbortSignal,source:string)=>readonly number[]|null|Promise<readonly number[]|null>,onError?:(this:void,error:unknown,track:Track)=>void}} WaveformBindingOptions */
 /** @typedef {{start:()=>readonly number[]|null|Promise<readonly number[]|null>,publish:(waveform:readonly number[]|null)=>void,report:(error:unknown)=>void}} JobCallbacks */
 /** @typedef {{controller:AbortController|null,settled:boolean,callbacks:JobCallbacks|null}} ProviderReaction */
 /** @typedef {{id:string,source:string,reaction:ProviderReaction}} Job */

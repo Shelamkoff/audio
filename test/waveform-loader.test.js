@@ -722,3 +722,40 @@ test('a rejected asynchronous waveform error reporter does not escape or disable
     assert.deepEqual(player.state.currentTrack.waveform,[.25,.75]);
   } finally {dispose();player.destroy();}
 });
+
+test('option callbacks are invoked without a receiver; bound methods retain their owner', async()=>{
+  const receiving=[],errors=[];
+  const failure=Error('waveform unavailable');
+  const listenerFailure=Error('listener failed');
+  const media=new Media();
+  const player=new AudioPlayer(media,()=> 'https://example.test/',{
+    playlist:new Playlist([track('a'),track('b')]),
+    onListenerError(error){receiving.push(['listener error',this]);errors.push(error);}
+  });
+  const off=player.subscribe(()=>{throw listenerFailure;});
+  let dispose=bindAudioWaveforms(player,{
+    load(track){receiving.push(['load',this]);if(track.id==='a')throw failure;return [.6];},
+    onError(error,track){receiving.push(['provider error',this]);errors.push([error,track.id]);}
+  });
+  try {
+    await tick();player.select('b');await tick();
+    assert.ok(receiving.some(([kind])=>kind==='load'));
+    assert.ok(receiving.some(([kind])=>kind==='provider error'));
+    assert.ok(receiving.some(([kind])=>kind==='listener error'));
+    assert.ok(receiving.every(([,receiver])=>receiver===undefined));
+    assert.deepEqual(errors.filter(Array.isArray),[[failure,'a']]);
+    assert.ok(errors.includes(listenerFailure));
+    assert.deepEqual(player.state.currentTrack.waveform,[.6]);
+    dispose();off();
+    player.setPlaylist(new Playlist([track('c'),track('d')]));
+    const owner={
+      peaks:[.25],reported:[],
+      load(track){if(track.id==='c')throw failure;return this.peaks;},
+      report(error,track){this.reported.push([error,track.id]);}
+    };
+    dispose=bindAudioWaveforms(player,{load:owner.load.bind(owner),onError:owner.report.bind(owner)});
+    await tick();player.select('d');await tick();
+    assert.deepEqual(owner.reported,[[failure,'c']]);
+    assert.deepEqual(player.state.currentTrack.waveform,[.25]);
+  } finally {dispose();off();player.destroy();}
+});

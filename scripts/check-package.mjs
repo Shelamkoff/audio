@@ -59,6 +59,18 @@ mountAudioPlayer(document.createElement('div'),player,{waveformScale:'invalid'})
 // @ts-expect-error invalid layout must fail
 mountAudioPlayer(document.createElement('div'),player,{layout:'invalid'});
 const unbind=bindAudioWaveforms(player,{load:(_track,_signal,source)=>{const url:string=source;return url?null:null;}});
+const owner={peaks:[.25],report(error:unknown){void error;}};
+function provide(this:typeof owner){return this.peaks;}
+function report(this:typeof owner,error:unknown){this.report(error);}
+// @ts-expect-error a detached waveform provider must not require a receiver
+bindAudioWaveforms(player,{load:provide});
+// @ts-expect-error a detached waveform error handler must not require a receiver
+bindAudioWaveforms(player,{load:()=>null,onError:report});
+// @ts-expect-error a detached subscriber error handler must not require a receiver
+createAudioPlayer({onListenerError:report});
+const boundPlayer=createAudioPlayer({onListenerError:report.bind(owner)});
+const boundDispose=bindAudioWaveforms(boundPlayer,{load:provide.bind(owner),onError:report.bind(owner)});
+boundDispose();boundPlayer.destroy();
 const pcmOptions: WaveformLoadOptions={mode:'pcm-wav',timeoutMs:null,maxBytes:4096,maxSamples:1024,maxDuration:2,bins:32};
 const peaks: readonly number[]=await loadAudioWaveform(new Blob(),pcmOptions);
 // @ts-expect-error analysis mode is a closed union

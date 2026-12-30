@@ -6,7 +6,7 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {'empty'|'loading'|'ready'|'playing'|'paused'|'ended'|'error'|'destroyed'} PlaybackStatus */
 /** @typedef {Readonly<{start:number,end:number}>} TimeRange */
 /** @typedef {Readonly<{code:'aborted'|'network'|'decode'|'unsupported'|'not-allowed'|'unknown',message:string,recoverable:boolean}>} PlaybackFailure */
-/** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(error:unknown)=>void}} AudioPlayerOptions */
+/** @typedef {{playlist?:Playlist,preload?:'none'|'metadata'|'auto',volume?:number,muted?:boolean,playbackRate?:number,repeat?:RepeatMode,shuffle?:boolean,onListenerError?:(this:void,error:unknown)=>void}} AudioPlayerOptions */
 /** @typedef {Readonly<{playlist:Playlist,currentTrack:Track|null,currentSource:string|null,currentArtwork:string|null,currentIndex:number,status:PlaybackStatus,currentTime:number,duration:number|null,isLive:boolean,buffered:readonly TimeRange[],seekable:readonly TimeRange[],buffering:boolean,seeking:boolean,scrubTime:number|null,playPending:boolean,volume:number,muted:boolean,playbackRate:number,repeat:RepeatMode,shuffle:boolean,canNext:boolean,canPrevious:boolean,error:PlaybackFailure|null}>} PlayerState */
 /** @typedef {(this:void,state:PlayerState)=>void} Listener */
 /** @typedef {{settle:((error?:PlaybackFailure)=>void)|null}} NativePlayReaction */
@@ -259,7 +259,7 @@ export class AudioPlayer {
   /** @type {({state:PlayerState,revision:number}|undefined)[]} */ #notifications = [];
   #revision = 0;
   #notifying = false;
-  /** @type {((error:unknown)=>void)|undefined} */ #onListenerError;
+  /** @type {AudioPlayerOptions['onListenerError']} */ #onListenerError;
   #handleEvent = (/** @type {Event} */ event) => this.#onMedia(event.type);
 
   /** @param {HTMLAudioElement} media @param {()=>string} base @param {AudioPlayerOptions} [options] */
