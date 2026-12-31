@@ -1689,3 +1689,21 @@ test('native zero duration at HAVE_NOTHING remains unknown without querying seek
     player.destroy();
   }
 });
+
+test('settled subscription results cannot replay work or produce a spurious listener error', async () => {
+  const errors = [];
+  const { player } = setup(undefined, { onListenerError: error => errors.push(error) });
+  const result = {};
+  const completed = Promise.resolve(result);
+  result.then = () => { throw new Error('fulfilled result re-executed'); };
+  const dispose = player.subscribe(() => completed);
+
+  try {
+    player.setVolume(.25);
+    dispose();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, []);
+  } finally {
+    player.destroy();
+  }
+});

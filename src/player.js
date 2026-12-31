@@ -20,14 +20,15 @@ const mediaEvents = ['loadedmetadata','durationchange','canplay','playing','wait
 function reportListenerError(handler, reason) {
   try {
     const result = handler?.(reason);
-    if (result !== undefined) void Promise.resolve(result).catch(() => {});
+    if (result !== undefined) void Promise.resolve(result).then(() => {}, () => {});
   } catch { /* Error reporting must not interrupt delivery. */ }
 }
 
 /** Observe async results without retaining the subscription or player.
  * @param {unknown} result @param {AudioPlayerOptions['onListenerError']} handler */
 function observeListener(result, handler) {
-  if (result !== undefined) void Promise.resolve(result).catch(error => reportListenerError(handler, error));
+  // Forwarding the fulfilled value into a new promise can execute it again.
+  if (result !== undefined) void Promise.resolve(result).then(() => {}, error => reportListenerError(handler, error));
 }
 
 /** @type {readonly TimeRange[]} */
