@@ -16,19 +16,29 @@ import { PlaybackOrder } from './playback-order.js';
 /** @typedef {Readonly<{active:boolean,preview(seconds:number):void,commit():Promise<void>,cancel():Promise<void>}>} ScrubSession */
 
 const mediaEvents = ['loadedmetadata','durationchange','canplay','playing','waiting','pause','ended','error','timeupdate','progress','seeking','seeked','volumechange','ratechange','emptied'];
+/** @param {unknown} result @param {(reason: unknown) => void} onRejected */
+function observeResult(result, onRejected) {
+  if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return;
+  // A native promise can shadow then or come from another window. Consume
+  // its rejection directly without resolving its fulfilled value again.
+  try {
+    Promise.prototype.then.call(result, () => {}, onRejected);
+  } catch {
+    void Promise.resolve(result).then(() => {}, onRejected);
+  }
+}
+
 /** @param {AudioPlayerOptions['onListenerError']} handler @param {unknown} reason */
 function reportListenerError(handler, reason) {
   try {
-    const result = handler?.(reason);
-    if (result !== undefined) void Promise.resolve(result).then(() => {}, () => {});
+    observeResult(handler?.(reason), () => {});
   } catch { /* Error reporting must not interrupt delivery. */ }
 }
 
 /** Observe async results without retaining the subscription or player.
  * @param {unknown} result @param {AudioPlayerOptions['onListenerError']} handler */
 function observeListener(result, handler) {
-  // Forwarding the fulfilled value into a new promise can execute it again.
-  if (result !== undefined) void Promise.resolve(result).then(() => {}, error => reportListenerError(handler, error));
+  observeResult(result, error => reportListenerError(handler, error));
 }
 
 /** @type {readonly TimeRange[]} */

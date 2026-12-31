@@ -1707,3 +1707,22 @@ test('settled subscription results cannot replay work or produce a spurious list
     player.destroy();
   }
 });
+
+test('a shadowed promise method cannot hide a subscription failure from the error handler', async () => {
+  const failure = new Error('listener failed');
+  const errors = [];
+  const { player } = setup(undefined, { onListenerError: error => errors.push(error) });
+  const dispose = player.subscribe(() => {
+    const result = Promise.reject(failure);
+    result.then = null;
+    return result;
+  });
+  try {
+    player.setVolume(.25);
+    dispose();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, [failure]);
+  } finally {
+    player.destroy();
+  }
+});
