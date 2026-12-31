@@ -1726,3 +1726,30 @@ test('a shadowed promise method cannot hide a subscription failure from the erro
     player.destroy();
   }
 });
+
+test('a nested thenable reports once even when the error handler also rejects', async () => {
+  const failure = new Error('nested rejection');
+  const errors = [];
+  const { player } = setup(undefined, {
+    onListenerError(error) {
+      errors.push(error);
+      return Promise.reject(new Error('reporter failed'));
+    }
+  });
+  let reads = 0;
+  const dispose = player.subscribe(() => ({
+    get then() {
+      reads++;
+      return resolve => resolve(Promise.reject(failure));
+    }
+  }));
+  try {
+    player.setVolume(.25);
+    dispose();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, 1);
+    assert.deepEqual(errors, [failure]);
+  } finally {
+    player.destroy();
+  }
+});
