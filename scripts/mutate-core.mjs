@@ -20,7 +20,7 @@ const mutants=[
   ['player.js','publish a mutable snapshot','this.#snapshot = Object.freeze(next);','this.#snapshot = next;'],
   ['player.js','read native time twice while constructing a snapshot','currentTime:Number.isFinite(position)?Math.max(0,position):0,','currentTime:Number.isFinite(position)?Math.max(0,active?media.currentTime:0):0,'],
   ['player.js','ignore range end changes','old.start===start && old.end===end','old.start===start'],
-  ['player.js','drop earlier subscriber registration boundary','revision<=subscription.after || !this.#listeners.has(key)','!this.#listeners.has(key)'],
+  ['player.js','drop earlier subscriber registration boundary','revision<=after || !this.#listeners.has(key)','!this.#listeners.has(key)'],
   ['player.js','lose queued notifications','index<this.#notifications.length','index<1'],
   ['player.js','ignore an actual playing event',"this.#status='playing';\n    } else if (type==='waiting'","\n    } else if (type==='waiting'"],
   ['player.js','mark ready media as buffering','||media.readyState>=3))this.#buffering=false','))this.#buffering=false'],
